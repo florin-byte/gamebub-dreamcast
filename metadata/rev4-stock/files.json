@@ -1,0 +1,60 @@
+{
+  "files": [
+    {
+      "id": 0,
+      "label": "Disc image",
+      "extensions": [
+        "bin"
+      ],
+      "user_selected": true,
+      "optional": true,
+      "read_only": true,
+      "on_demand": true,
+      "max_transfer_speed": 4000
+    },
+    {
+      "id": 1,
+      "label": "BIOS",
+      "filename": "dc_boot.bin",
+      "optional": false,
+      "read_only": true,
+      "address": "0x10000000",
+      "exact_size": "0x200000",
+      "max_transfer_speed": 5000
+    },
+    {
+      "id": 2,
+      "label": "Flash",
+      "filename": "dc_flash.bin",
+      "optional": false,
+      "address": "0x10200000",
+      "exact_size": "0x20000",
+      "max_size": "0x20000",
+      "max_transfer_speed": 5000
+    },
+    {
+      "id": 3,
+      "label": "Memory card",
+      "filename": "vmu.sav",
+      "optional": true,
+      "initialize": true,
+      "address": "0x10220000",
+      "exact_size": "0x20000",
+      "max_size": "0x20000",
+      "max_transfer_speed": 5000
+    },
+    {
+      "id": 10,
+      "label": "Disc table",
+      "extensions": [
+        "gdt"
+      ],
+      "dependent_on_0": true,
+      "optional": true,
+      "read_only": true,
+      "address": "0x15000000",
+      "max_size": "0x1000",
+      "max_transfer_speed": 1000
+    }
+  ]
+}

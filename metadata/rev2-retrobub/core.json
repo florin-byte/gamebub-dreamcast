@@ -1,0 +1,90 @@
+{
+  "min_firmware": "1.0.3",
+  "metadata": {
+    "id": "Retro-Bub.Dreamcast",
+    "name": "Sega Dreamcast",
+    "author": "tortugaveloz, Florin",
+    "version": "0.1.0",
+    "description": "The pocket-dreamcast core at 150 MHz: GD-ROM games from chd/cue. Needs Retro Bub firmware with GD-ROM discs",
+    "release_date": "2026-12-25"
+  },
+  "rtc": {
+    "address": "0x10"
+  },
+  "bitstreams": [
+    {
+      "target": "gamebub_rev2",
+      "filename": "dreamcast-gamebub_rev2.bit"
+    }
+  ],
+  "diag_log": [
+    {
+      "name": "sent0",
+      "address": "0x110DB0D4"
+    },
+    {
+      "name": "status",
+      "address": "0x00000020"
+    },
+    {
+      "name": "pc",
+      "address": "0x00000024"
+    },
+    {
+      "name": "frames",
+      "address": "0x00000028"
+    },
+    {
+      "name": "samples",
+      "address": "0x00000068"
+    },
+    {
+      "name": "disc_reads",
+      "address": "0x00000074"
+    },
+    {
+      "name": "ticks",
+      "address": "0x0000003C"
+    },
+    {
+      "name": "disc_dbg",
+      "address": "0x00000040"
+    },
+    {
+      "name": "disc",
+      "address": "0x0000004C"
+    },
+    {
+      "name": "requests",
+      "address": "0x00000064"
+    },
+    {
+      "name": "req_errors",
+      "address": "0x00000054"
+    },
+    {
+      "name": "fb_err",
+      "address": "0x00000058"
+    },
+    {
+      "name": "vid",
+      "address": "0x0000005C"
+    },
+    {
+      "name": "fa",
+      "address": "0x00000060"
+    },
+    {
+      "name": "x_dbl",
+      "address": "0x00000070"
+    },
+    {
+      "name": "x_pc",
+      "address": "0x00000078"
+    },
+    {
+      "name": "x_ea",
+      "address": "0x0000006C"
+    }
+  ]
+}

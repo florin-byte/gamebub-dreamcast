@@ -1,0 +1,17 @@
+{
+  "min_firmware": "1.0.3",
+  "metadata": {
+    "id": "Retro-Bub.Dreamcast",
+    "name": "Sega Dreamcast",
+    "author": "tortugaveloz, Florin",
+    "version": "0.1.0",
+    "description": "The pocket-dreamcast core at 150 MHz: GD-ROM games from one raw image with its table (.bin + .gdt)",
+    "release_date": "2026-12-25"
+  },
+  "bitstreams": [
+    {
+      "target": "gamebub_rev4",
+      "filename": "dreamcast-gamebub_rev4.bit"
+    }
+  ]
+}
