@@ -49,7 +49,7 @@ Tested on my rev2 console, from CHD images. The list will grow.
 | Power Stone | runs |
 | Phantasy Star Online | runs |
 | Jet Grind Radio | runs |
-| Daytona USA | slow, with textures mixed up |
+| Daytona USA | runs, below full speed |
 
 The games in this list do not run at full speed all the time, but to my eye they are playable on the console. I
 say that without knowing how the real console felt: I do not have one.

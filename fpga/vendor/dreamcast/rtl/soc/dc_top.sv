@@ -493,7 +493,7 @@ module dc_top #(
     logic [3:0]  rf_wp, rf_rp;
     logic [10:0] rf_a [16];
     logic [31:0] rf_d [16];
-    logic [1:0]  lc [5];
+    logic [6:0]  lc [5];
     tgt_t        ct;
     assign ct = dec(wr_addr[28:3], 1'b1, wr_burst);
     wire  [23:5] cu = wr_addr[23:5];
@@ -559,8 +559,8 @@ module dc_top #(
         if (f_ap) rf_rp <= rf_rp + 4'd1;
         rf_n <= rf_n + (divert ? 5'd1 : 5'd0) - (f_ap ? 5'd1 : 5'd0);
         for (int l = 0; l < 5; l++) begin
-            if (ear && !pv_act && ta_quiet && !pv_eon) lc[l] <= 2'd0;
-            else lc[l] <= lc[l] + ((le_early[l] && lc[l] != 2'd3) ? 2'd1 : 2'd0) - ((irq_le_g[l] && lc[l] != 2'd0) ? 2'd1 : 2'd0);
+            if (ear && !pv_act && ta_quiet && !pv_eon) lc[l] <= 7'd0;
+            else lc[l] <= lc[l] + ((le_early[l] && lc[l] != 7'd127) ? 7'd1 : 7'd0) - ((irq_le_g[l] && lc[l] != 7'd0) ? 7'd1 : 7'd0);
         end
         if (rst) begin
             ear <= 1'b0; g_q <= 1'b0; c_ok <= 1'b0; c_inb <= 1'b0; st_tmr <= '0; ta_quiet <= 1'b0; rf_n <= '0; rf_wp <= '0; rf_rp <= '0;
@@ -568,7 +568,7 @@ module dc_top #(
         end
     end
     for (genvar l = 0; l < 5; l++) begin : g_le
-        assign irq_list_end[l] = le_early[l] || (irq_le_g[l] && lc[l] == 2'd0);
+        assign irq_list_end[l] = le_early[l] || (irq_le_g[l] && lc[l] == 7'd0);
     end
 `else
     assign irq_list_end = irq_le_g;

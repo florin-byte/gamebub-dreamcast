@@ -51,6 +51,7 @@ module isp_tile #(
     input  logic        in_presort,             //       translucent, pre-sorted: the layers in the order of the tags
     input  logic        in_first,               //       first translucent (or punch-through) pass of the tile
     input  logic [19:0] in_x0, in_y0, in_x1, in_y1, in_x2, in_y2,   // TRI (signed)
+    input  logic [3:0]  in_s0, in_s1, in_s2,    // GB_VEXP: a vertex's exponent (its x and y are mantissas, the value is mantissa << s; 0 for a vertex in range)
     input  logic [2:0]  in_bias,
     input  logic [7:0]  in_ze,
     input  logic [31:0] in_z0,
@@ -182,15 +183,17 @@ module isp_tile #(
     logic [2:0]  p0_biasr;
     logic [MW-1:0] p0_metar;
     logic signed [19:0] p0_x [3], p0_y [3];
+    logic [3:0]  p0_sr [3], p0_s [3];           // GB_VEXP
     logic [2:0]  p0_bias;
     logic [MW-1:0] p0_meta;
     always_comb begin
         if (HOLD) begin
             p0_x[0] = in_x0; p0_y[0] = in_y0; p0_x[1] = in_x1; p0_y[1] = in_y1; p0_x[2] = in_x2; p0_y[2] = in_y2;
+            p0_s[0] = in_s0; p0_s[1] = in_s1; p0_s[2] = in_s2;
             p0_bias = in_bias;
             p0_meta = {in_ze, in_z0, in_dzx, in_dzy, HOLDT ? {in_tag, in_cmp, in_zwd} : p0_metar[27:0]};
         end else begin
-            p0_x = p0_xr; p0_y = p0_yr; p0_bias = p0_biasr; p0_meta = p0_metar;
+            p0_x = p0_xr; p0_y = p0_yr; p0_s = p0_sr; p0_bias = p0_biasr; p0_meta = p0_metar;
         end
     end
     wire tri_acc = acc && in_op == OP_TRI;
@@ -253,19 +256,20 @@ module isp_tile #(
                 if (!HOLD) begin
                     p0_biasr <= in_bias;
                     p0_xr[0] <= in_x0; p0_yr[0] <= in_y0; p0_xr[1] <= in_x1; p0_yr[1] <= in_y1; p0_xr[2] <= in_x2; p0_yr[2] <= in_y2;
+                    p0_sr[0] <= in_s0; p0_sr[1] <= in_s1; p0_sr[2] <= in_s2;
                     p0_metar[MW-1:28] <= {in_ze, in_z0, in_dzx, in_dzy};
                 end
             end else if (p0_v) case (cst)
                 2'd0: begin
-                    ltx <= {p0_x[1] < p0_x[2], p0_x[0] < p0_x[2], p0_x[0] < p0_x[1]};
-                    lty <= {p0_y[1] < p0_y[2], p0_y[0] < p0_y[2], p0_y[0] < p0_y[1]};
+                    ltx <= {bx_x[1] < bx_x[2], bx_x[0] < bx_x[2], bx_x[0] < bx_x[1]};
+                    lty <= {bx_y[1] < bx_y[2], bx_y[0] < bx_y[2], bx_y[0] < bx_y[1]};
                     cst <= 3'd1;
                 end
                 2'd1: begin
-                    ix0 <= 16'((21'(sel_min(p0_x, ltx)) + 21'sd7) >>> 4);
-                    ix1 <= 16'((21'(sel_max(p0_x, ltx)) - 21'sd8) >>> 4);
-                    iy0 <= 16'((21'(sel_min(p0_y, lty)) + 21'sd7) >>> 4);
-                    iy1 <= 16'((21'(sel_max(p0_y, lty)) - 21'sd8) >>> 4);
+                    ix0 <= 16'((21'(sel_min(bx_x, ltx)) + 21'sd7) >>> 4);
+                    ix1 <= 16'((21'(sel_max(bx_x, ltx)) - 21'sd8) >>> 4);
+                    iy0 <= 16'((21'(sel_min(bx_y, lty)) + 21'sd7) >>> 4);
+                    iy1 <= 16'((21'(sel_max(bx_y, lty)) - 21'sd8) >>> 4);
                     cst <= 3'd2;
                 end
                 2'd2: begin
@@ -288,10 +292,59 @@ module isp_tile #(
 
     // ---- the edges' steps, from P0's vertices: a = ya - yb, b = xb - xa (1/16 pixel units); the multipliers' operands and the walker's steps
     logic signed [20:0] st_a [3], st_b [3];
+    logic signed [19:0] an_x [3], an_y [3];     // the edge's anchor: the vertex its value at a sample is taken from
+    logic [2:0]  e_ign;                         // GB_VEXP: the edge has both ends out of range: it does not limit the triangle on the picture (the TA sees to that)
+    logic signed [19:0] bx_x [3], bx_y [3];     // the vertices for the box: one out of range is the range's end on its side
+`ifdef GB_VEXP
+    // A vertex out of the 20-bit range comes as a mantissa and an exponent (value = mantissa << s, s != 0). An edge with one such end is taken from its other end:
+    // steps a = (ya >> s) - yb's mantissa, b likewise (the edge's values are then in units 2^s coarser, its sign is what the walker reads), anchored at the end in
+    // range. The steps and the anchors are made an edge a clock in the three clocks before the products (cst 0 .. 2), on one pair of shifters.
+    always_comb for (int v = 0; v < 3; v++) begin
+        bx_x[v] = p0_s[v] != 4'd0 ? {p0_x[v][19], {19{!p0_x[v][19]}}} : p0_x[v];
+        bx_y[v] = p0_s[v] != 4'd0 ? {p0_y[v][19], {19{!p0_y[v][19]}}} : p0_y[v];
+    end
+    // Vertex 0 is in range (the TA rotates the roles so): edges 0 and 2 are taken from it, edge 1 from the one of vertices 1 and 2 that is in range (an edge's
+    // values are the same from either of its ends: the products are exact). One pair of shifters, an edge a clock (cst 0 .. 2), the difference a clock later.
+    wire        ve_n1 = p0_s[1] == 4'd0;                                      // edge 1's anchor is vertex 1
+    wire [1:0]  ve_e  = cst[1:0];
+    wire [3:0]  ve_k  = ve_e == 2'd0 ? p0_s[1] : ve_e == 2'd2 ? p0_s[2] : ve_n1 ? p0_s[2] : p0_s[1];
+    wire [1:0]  ve_av = ve_e[0] ? (ve_n1 ? 2'd1 : 2'd2) : 2'd0;               // the anchor's vertex
+    wire        ve_o2 = ve_e == 2'd2 || (ve_e == 2'd1 && ve_n1);              // the other end is vertex 2 (else 1)
+    wire signed [19:0] ve_ax = p0_x[ve_av], ve_ay = p0_y[ve_av];
+    wire signed [19:0] ve_ox = ve_o2 ? p0_x[2] : p0_x[1], ve_oy = ve_o2 ? p0_y[2] : p0_y[1];
+    wire signed [19:0] ve_sx = ve_ax >>> ve_k, ve_sy = ve_ay >>> ve_k;
+    logic        va_v, va_ap;
+    logic [1:0]  va_e;
+    logic signed [19:0] va_sx, va_sy, va_ox, va_oy;
+    always_comb begin
+        an_x[0] = p0_x[0]; an_y[0] = p0_y[0]; an_x[2] = p0_x[0]; an_y[2] = p0_y[0];
+        an_x[1] = ve_n1 ? p0_x[1] : p0_x[2]; an_y[1] = ve_n1 ? p0_y[1] : p0_y[2];
+        e_ign = {1'b0, p0_s[1] != 4'd0 && p0_s[2] != 4'd0, 1'b0};
+    end
+    always_ff @(posedge clk) begin
+        va_v <= p0_v && cst <= 3'd2; va_e <= ve_e; va_ap <= ve_e == 2'd0 || (ve_e == 2'd1 && ve_n1);      // the anchor is the edge's first end
+        va_sx <= ve_sx; va_sy <= ve_sy; va_ox <= ve_ox; va_oy <= ve_oy;
+        if (va_v) begin
+            if (va_e == 2'd1 && e_ign[1]) begin st_a[va_e] <= '0; st_b[va_e] <= '0; end
+            else if (va_ap) begin st_a[va_e] <= 21'(va_sy) - 21'(va_oy); st_b[va_e] <= 21'(va_ox) - 21'(va_sx); end      // ya - yb, xb - xa
+            else            begin st_a[va_e] <= 21'(va_oy) - 21'(va_sy); st_b[va_e] <= 21'(va_sx) - 21'(va_ox); end
+        end
+    end
+    // the edge's bias (the fill rule: a sample on the edge belongs to it when a > 0, or a = 0 and b > 0) is made here of the steps the edge is walked with: the same
+    // value as the TA's for a triangle in range (in_bias is not read), and the two triangles of an edge with a far end get opposite ones (their steps are negated)
+    logic [2:0]  eb_own;
+    always_ff @(posedge clk) for (int e = 0; e < 3; e++) eb_own[e] <= !(st_a[e] > 21'sd0 || (st_a[e] == 21'sd0 && st_b[e] > 21'sd0));
+`else
     always_comb for (int e = 0; e < 3; e++) begin
         st_a[e] = 21'(p0_y[e]) - 21'(p0_y[e == 2 ? 0 : e + 1]);
         st_b[e] = 21'(p0_x[e == 2 ? 0 : e + 1]) - 21'(p0_x[e]);
+        an_x[e] = p0_x[e]; an_y[e] = p0_y[e];
     end
+    assign e_ign = '0;
+    wire [2:0] eb_own = p0_bias;
+    assign bx_x = p0_x;
+    assign bx_y = p0_y;
+`endif
 
     // ---- the products
     logic signed [20:0] m0_a1, m0_a2;
@@ -299,7 +352,7 @@ module isp_tile #(
     logic signed [37:0] m1_add;
     // the third addend (P0 keeps the triangle until the walker has taken it): the edge's bias, the depth's z0 << 4 in the low half
     wire [1:0] m1_e = (m1_k >= 3'd5) ? 2'(m1_k - 3'd5) : m1_k[1:0];            // the edge of the product
-    always_comb m1_add = (m1_k == 3'd3) ? $signed({2'b0, mi_z0, 4'b0}) : (m1_k == 3'd4 || !p0_bias[m1_e]) ? 38'sd0 : -38'sd1;         // edge: -bias; depth low half: z0 << 4
+    always_comb m1_add = (m1_k == 3'd3) ? $signed({2'b0, mi_z0, 4'b0}) : m1_k == 3'd4 ? 38'sd0 : e_ign[m1_e] ? 38'sh3FFF_FFFF : !eb_own[m1_e] ? 38'sd0 : -38'sd1;         // edge: -bias; depth low half: z0 << 4
     logic        m0_v, m1_v, m2_v;
     logic [2:0]  m0_k, m1_k, m2_k;
     logic signed [42:0] m1_p1, m1_p2;
@@ -339,8 +392,8 @@ module isp_tile #(
                         ee = (kk >= 3'd5) ? 2'(kk - 3'd5) : kk[1:0];
                         m0_a1 <= st_a[ee];
                         m0_a2 <= st_b[ee];
-                        m0_b1 <= 22'($signed({1'b0, (kk >= 3'd5) ? bsxr : bsx})) - 22'(p0_x[ee]);
-                        m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(p0_y[ee]);
+                        m0_b1 <= 22'($signed({1'b0, (kk >= 3'd5) ? bsxr : bsx})) - 22'(an_x[ee]);
+                        m0_b2 <= 22'($signed({1'b0, bsy})) - 22'(an_y[ee]);
                     end
                 endcase
             end

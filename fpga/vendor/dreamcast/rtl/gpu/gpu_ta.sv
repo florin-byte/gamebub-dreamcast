@@ -238,6 +238,21 @@ module gpu_ta import gpu_ta_pkg::*; #(
     endfunction
     logic        wcnz;                          // wcnt != 0, a register of its own
     logic [1:0]  rs0, rs1, rs2;                 // the triangle's vertex slots by role
+    // GB_VEXP: vertices out of the 20-bit range. A vertex with x or y of 2^15 pixels and more has an exponent s (vexp, by slot; 0: in range): the record carries its
+    // coordinates as 20-bit mantissas with s (the ISP walks an edge from its end in range), and the triangle's planes are made by the program TRIF of the differences
+    // to vertex 0, a far vertex pulled towards it by 2^-p (p = max(s - 5, 0)). The roles are rotated so that vertex 0 is in range; a triangle with no vertex in
+    // range is made as before, of the saturated coordinates.
+    logic [1:0]  rsf;                           // the newest vertex's slot (flat shading), whatever the roles
+    wire  [1:0]  vr_o = vslot == 2'd2 ? 2'd0 : vslot + 2'd1, vr_m = vslot == 2'd0 ? 2'd2 : vslot - 2'd1;      // the strip's oldest and middle slots
+    logic        far_tri;                       // the triangle is TRIF's
+    logic [3:0]  fr_s [2];                      // the exponents of roles 1 and 2 (as the triangle starts, before the exchange)
+    logic [3:0]  vexp [4];
+    logic [7:0]  ve1, ve2;
+    logic        ve_q, vfar_r;                  // vfar_r, vin_p: the incoming vertex is far, its p
+    logic [1:0]  ve_slot;
+    logic [3:0]  vin_p;
+    logic [19:0] fm_x [2], fm_y [2];            // the record's mantissas of roles 1 and 2
+    function automatic logic [3:0] pof(input logic [3:0] e); pof = e > 4'd5 ? e - 4'd5 : 4'd0; endfunction
     logic        spr_t2, sw, kill;
     wire         mv = mv_list;
     logic        texon, offon;                  // registered: they change with a global parameter or a list's start, long before a triangle uses them
@@ -250,7 +265,12 @@ module gpu_ta import gpu_ta_pkg::*; #(
     // their wait, 25 slots) are not made, the level constant is the one the clamp makes of the empty maxima (tsp_front does not read it without the mipmap bit)
     logic        nomip_r;                       // tex[31] = 0 (registered: the bit has other users, and the end of a program is a late decision)
     always_ff @(posedge clk) nomip_r <= !tex[31];
-    wire         lastc_hit = (x_lcem && mv) || (x_lcne && (!texon || nomip_r));
+`ifdef GB_VEXP
+    // (a vertex's XY program ends at its second operation, a FIX with lastc, unless the vertex is far; the triangle's lastc is on a KFIN: post bit 0)
+    wire         lastc_hit = (x_lcem && mv) || (x_lcne && u0.post[0] && (!texon || nomip_r)) || (x_lcne && !u0.post[0] && !vfar_r);
+`else
+    wire         lastc_hit = (x_lcem && mv) || (x_lcne && !u0.post[0] && 1'b1) || (x_lcne && u0.post[0] && (!texon || nomip_r));
+`endif
 `else
     wire         lastc_hit = (x_lcem && mv) || (x_lcne && !texon);
 `endif
@@ -275,18 +295,34 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         flat = !mv && !is_sprite && !g_gour;
     function automatic logic [6:0] phys(input logic [6:0] s);
         logic [1:0] role, slot;
+`ifdef GB_VEXP
+        role = s[6:4] == 3'b011 ? s[3:2] : s[4:3];        // (48 .. 63: the wide x, y and the differences, four words a role)
+`else
         role = s[4:3];
+`endif
         slot = role == 2'd0 ? rs0 : role == 2'd1 ? (sw ? rs2 : rs1) : role == 2'd2 ? (sw ? rs1 : rs2) : vslot;
         phys = s;
         if (s[6:5] == 2'b11) phys = {2'b00, s[4:0]};
+`ifdef GB_VEXP
+        else if (s[6:4] == 3'b011) phys = {3'b011, slot, s[1:0]};
+`endif
         else if (s[6:5] == 2'b00) begin
+`ifdef GB_VEXP
+            if (role != 2'd3 && (s[2:0] == 3'(F_BASE) || s[2:0] == 3'(F_OFF)) && flat) slot = rsf;
+`else
             if (role != 2'd3 && (s[2:0] == 3'(F_BASE) || s[2:0] == 3'(F_OFF)) && flat) slot = rs2;
+`endif
             phys = {2'b00, slot, s[2:0]};
             if (role != 2'd3 && is_sprite && s[2:0] == 3'(F_BASE)) phys = SR_SB;
             if (role != 2'd3 && is_sprite && s[2:0] == 3'(F_OFF)) phys = SR_SO;
         end
     endfunction
+`ifdef GB_VEXP
+    wire  [3:0]  u0_rs = fr_s[u0.lane[1] ^ sw];                               // the exponent of the role the operation's lane names (FSEL, SH)
+    wire         nop0 = (u0.cond == 2'(CO_SPR1) && !(is_sprite && !spr_t2)) || (u0.cond == 2'(CO_FSEL) && ((u0_rs != 4'd0) != u0.lane[0]));
+`else
     wire         nop0 = u0.cond == 2'(CO_SPR1) && !(is_sprite && !spr_t2);
+`endif
     wire  [6:0]  w0p = phys(u0.w);
     wire         sup0 = u0.cond == 2'(CO_NOT_T2) && spr_t2 && (u0.sp == 3'(SP_EZ) || w0p[4:3] == 2'd3);   // the fourth corner's depth is kept
     wire         op0 = rq_v && x_op && !nop0;
@@ -446,6 +482,7 @@ module gpu_ta import gpu_ta_pkg::*; #(
     typedef struct packed {
         logic v, wr, ben, den; logic [2:0] am; logic [1:0] cm, acc; logic [2:0] post; logic [3:0] fx; logic [6:0] w;
         logic [1:0] lane; logic [2:0] sp; logic box, em, xy;
+        logic [3:0] shp;                                                  // GB_VEXP: the shift of FX_XM (the incoming vertex's p) and FX_SH (the role's)
 `ifdef TA_EMOV
 `ifndef SYNTHESIS
         logic em_new;
@@ -467,7 +504,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
 `endif
 `endif
         c0.wr = op0;
-        c0.xy = op0 && u0.post == 3'(PO_FIX) && u0.fx == 4'(FX_XY);          // a vertex's x or y: the first thing a triangle reads
+        c0.xy = op0 && u0.post == 3'(PO_FIX) && (u0.fx == 4'(FX_XY) || u0.fx == 4'(FX_XM));    // a vertex's x or y: the first thing a triangle reads
+`ifdef GB_VEXP
+        c0.shp = u0.fx == 4'(FX_XM) ? vin_p : pof(u0_rs);
+`endif
         c0.s_i  = u0.am == 3'(AM_INT);  c0.s_ib = u0.am == 3'(AM_INT) && u0.ben;  c0.s_b = u0.am == 3'(AM_BYTE);  c0.s_c = u0.am == 3'(AM_CEN);
         c0.t_i = u0.cm == 2'(CM_INT); c0.t_id = u0.cm == 2'(CM_INT) && u0.den; c0.t_1 = u0.cm == 2'(CM_ONE); c0.t_4 = u0.cm == 2'(CM_FOUR); c0.t_w = u0.cm == 2'(CM_W25);
         c0.s_fh = u0.am == 3'(AM_FHI);  c0.s_fl = u0.am == 3'(AM_FLO);            c0.s_fz = u0.am == 3'(AM_FLTZ);
@@ -601,15 +641,17 @@ module gpu_ta import gpu_ta_pkg::*; #(
     wire         f_ngv = f_fl && f_neg && !f_ez && !c[1].s_fz;             // a negative one (not for FLTZ): to ay
     wire  [22:0] f_mt  = c[1].s_fl ? {qa[6:0], 16'b0} : c[1].s_fh ? {qa[22:16], 16'b0} : qa[22:0];
     wire  [7:0]  a_byte = qa[8 * c[1].lane +: 8];
-    wire signed [15:0] a_pix = $signed(qa[19:4]);
-    wire  [10:0] a_cen = a_pix < 0 ? 11'd0 : a_pix > 16'sd2047 ? 11'd2047 : a_pix[10:0];
+    // CEN: (the pixel clamped to 0 .. 2047, at its centre) - x. In range that is 8 - x's fraction, below it 8 - x, above it 2047.5 pixels - x: the constant goes
+    // to ax and x (whole or its fraction) to ay, each behind one flag of x's top bits (the clamp's compare and its mux were two more LUTs in front of the pre-adder)
+    wire         g_hi  = c[1].s_c && !qa[19] && |qa[18:15];                // above the range
+    wire         g_oor = c[1].s_c && |qa[19:15];                           // out of the range on either side
     logic signed [26:0] ax, ay, cx, cy;
     logic signed [9:0]  ea1, ea_a, ea_c, ea_k;
     always_comb begin
         // the exponent: one three-input sum (a's exponent, c's, the float's bias), the constant from the control alone (the scratch
         // RAM's word -> two chained adds -> ea[2] was a worst path)
-        ax = ({27{c[1].s_i}} & qa[26:0]) | ({27{c[1].s_b}} & {19'd0, a_byte}) | ({27{c[1].s_c}} & {12'd0, a_cen, 4'b1000}) | ({27{f_pos}} & {3'd0, 1'b1, f_mt});
-        ay = ({27{c[1].s_ib}} & qb[26:0]) | ({27{c[1].s_c}} & 27'($signed(qa[19:0]))) | ({27{f_ngv}} & {3'd0, 1'b1, f_mt});
+        ax = ({27{c[1].s_i}} & qa[26:0]) | ({27{c[1].s_b}} & {19'd0, a_byte}) | {12'd0, {11{g_hi}}, c[1].s_c, 3'b000} | ({27{f_pos}} & {3'd0, 1'b1, f_mt});
+        ay = ({27{c[1].s_ib}} & qb[26:0]) | ({27{g_oor}} & {{7{qa[19]}}, qa[19:4], 4'd0}) | ({4{c[1].s_c}} & qa[3:0]) | ({27{f_ngv}} & {3'd0, 1'b1, f_mt});
         ea_a = ({10{c[1].s_i}} & 10'($signed(qa[35:27]))) | ({10{f_fl}} & {2'b0, c[1].s_fl ? qa[14:7] : qa[30:23]});
         ea_k = {10{f_fl}} & -10'sd150;
         cx = ({27{c[1].t_i || c[1].t_w}} & qc[26:0]) | 27'({c[1].t_4, 2'b00}) | 27'(c[1].t_1);
@@ -632,6 +674,11 @@ module gpu_ta import gpu_ta_pkg::*; #(
         ez_e[0] <= qa[31] ? 9'd0 : {1'b0, qa[30:23]}; ez_e[1] <= qb[31] ? 9'd0 : {1'b0, qb[30:23]}; ez_e[2] <= qc[31] ? 9'd0 : {1'b0, qc[30:23]};
         ez_m0 <= qa[22:19]; ez_m1 <= qb[22:19]; ez_m2 <= qc[22:19];
         bx_x <= qc[19:0]; bx_y <= qd[19:0];
+`ifdef GB_VEXP
+        // the record's mantissas of a far vertex: its wide x, y (the coordinate * 2^-p) to the coordinate * 2^-s
+        if (c[1].sp == 3'(SP_CAPMX)) fm_x[c[1].lane[1]] <= 20'($signed(qa[26:0]) >>> (fr_s[c[1].lane[1]] > 4'd5 ? 3'd5 : fr_s[c[1].lane[1]][2:0]));
+        if (c[1].sp == 3'(SP_CAPMY)) fm_y[c[1].lane[1]] <= 20'($signed(qa[26:0]) >>> (fr_s[c[1].lane[1]] > 4'd5 ? 3'd5 : fr_s[c[1].lane[1]][2:0]));
+`endif
     end
 
     // ---------------------------------------------------------------- E2: the product; edge signs, exponent, box
@@ -691,6 +738,10 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic signed [10:0] kfix;
     always_comb case (c[4].fx)
         4'(FX_XY):  kfix = -11'sd4;
+`ifdef GB_VEXP
+        4'(FX_XM):  kfix = -11'sd4 + $signed({7'b0, c[4].shp});
+        4'(FX_SH):  kfix = $signed({7'b0, c[4].shp});
+`endif
         4'(FX_U):   kfix = -11'sd11 - $signed({8'b0, usz});
         4'(FX_V):   kfix = -11'sd11 - $signed({8'b0, vsz});
         4'(FX_COL), 4'(FX_INT): kfix = -11'sd8;
@@ -809,6 +860,9 @@ module gpu_ta import gpu_ta_pkg::*; #(
         fx_c7 <= c[6].fx == 4'(FX_C); fx_dz7 <= c[6].fx == 4'(FX_DZ);
         case (c[6].fx)
             4'(FX_XY): begin fx_hi <= 36'sh7FFFF; fx_lo <= -36'sh80000; fx_os <= 7'b0000010; end
+`ifdef GB_VEXP
+            4'(FX_XM): begin fx_hi <= 36'sh0FFFFFF; fx_lo <= -36'sh1000000; fx_os <= 7'b0000100; end      // 25 bits: the differences to vertex 0 fit the multiplier's 27
+`endif
             4'(FX_U):  begin fx_wrap <= !clampu; fx_hi <= 36'sh0FFFFFF; fx_lo <= -36'sh1000000; fx_os <= 7'b0000100; end
             4'(FX_V):  begin fx_wrap <= !clampv; fx_hi <= 36'sh0FFFFFF; fx_lo <= -36'sh1000000; fx_os <= 7'b0000100; end
             4'(FX_UD): fx_wrap <= 1'b1;
@@ -985,6 +1039,17 @@ module gpu_ta import gpu_ta_pkg::*; #(
         for (int i = 0; i < 4; i++) if (in_v && c_vtx && (bw_xy || bw_z) && bslot == 2'(i)) vbad[i] <= (bw_new ? 1'b0 : vbad[i]) || bad_e;
         bad_tri <= vbad[rs0] || vbad[rs1] || vbad[rs2];
     end
+`ifdef GB_VEXP
+    // the exponent of a strip's vertex, as its x and y come in: the larger of the two floats' exponents less 141 (2^15 pixels: exponent 142), up to 15
+    // (the two exponents are registers first: the word's path is late. The flag is there two clocks after y, when the XY program issues its second operation)
+    wire  [7:0]  ve_m = ve1 > ve2 ? ve1 : ve2;
+    wire  [3:0]  ve_s = ve_m <= 8'd141 ? 4'd0 : ve_m >= 8'd156 ? 4'd15 : 4'(ve_m - 8'd141);
+    always_ff @(posedge clk) begin
+        if (in_v && c_vtx && !c_sv && widx == 4'd1) ve1 <= wword_s[30:23];
+        ve_q <= in_v && c_vtx && !c_sv && widx == 4'd2; ve2 <= wword_s[30:23]; ve_slot <= vslot;
+        if (ve_q) begin vexp[ve_slot] <= ve_s; vfar_r <= ve_s != 4'd0; vin_p <= pof(ve_s); end
+    end
+`endif
 
 `ifdef TA_ECULL
     // ---------------------------------------------------------------- TA_ECULL: a strip triangle that will not be kept is told while its last vertex comes in
@@ -1078,7 +1143,11 @@ module gpu_ta import gpu_ta_pkg::*; #(
         ck_v[0] <= strip_v && c[4].post == 3'(PO_FIX) && c[4].fx == 4'(FX_XY); ck_d[0] <= c[4].w[0] ? ec_yy[c[4].w[4:3]] : ec_x[c[4].w[4:3]];
         for (int k = 1; k < 4; k++) begin ck_v[k] <= ck_v[k - 1]; ck_d[k] <= ck_d[k - 1]; end
         if (ck_v[3] && (!sr_we || sr_wd[19:0] != ck_d[3])) $error("gpu_ta: TA_ECULL's coordinate %0h is not the program's %0h (%0d)", ck_d[3], sr_wd[19:0], sr_we);
-        if (strip_v && mst == M_TWAIT && chk_stop && ec_proof && !lim_kill && g_uc != 2'd3) $error("gpu_ta: TA_ECULL kept a triangle the program drops");
+        if (strip_v && mst == M_TWAIT && chk_stop && ec_proof && !lim_kill && g_uc != 2'd3
+`ifdef GB_VEXP
+            && !far_tri
+`endif
+            ) $error("gpu_ta: TA_ECULL kept a triangle the program drops");
     end
 `endif
 `endif
@@ -1133,13 +1202,25 @@ module gpu_ta import gpu_ta_pkg::*; #(
     always_comb for (int j = 0; j < 4; j++) cdel[9 * j +: 9] = {1'b0, rb[8 * j +: 8]} - {1'b0, ra[8 * j +: 8]};
     wire  [10:0] xr_c = pixc(rc[19:0]), yr_d = pixc(rd[19:0]);
     logic [63:0] eb;
+`ifdef GB_VEXP
+    wire         e1f = far_tri && fr_s[sw] != 4'd0, e2f = far_tri && fr_s[!sw] != 4'd0;     // the record's vertex 1 / 2 (after the exchange) is far
+`endif
     always_ff @(posedge clk) begin
         eb_v <= c[1].em;
         case (ebeat)
+`ifdef GB_VEXP
+            4'd0: eb <= {e1f ? fm_y[sw][3:0] : rd[3:0], e1f ? fm_x[sw] : rc[19:0], rb[19:0], ra[19:0]};
+            4'd1: eb <= {re[4:0], far_tri ? 3'd0 : rbi, e2f ? fm_y[!sw] : rc[19:0], e2f ? fm_x[!sw] : rb[19:0], e1f ? fm_y[sw][19:4] : ra[19:4]};
+`else
             4'd0: eb <= {rd[3:0], rc[19:0], rb[19:0], ra[19:0]};
             4'd1: eb <= {re[4:0], rbi, rc[19:0], rb[19:0], ra[19:4]};
+`endif
             4'd2: eb <= {rb[28:0], ra[25:0], 6'b0, re[7:5]};
+`ifdef GB_VEXP
+            4'd3: eb <= {9'b0, far_tri ? fr_s[!sw] : 4'd0, far_tri ? fr_s[sw] : 4'd0, 4'd0, rz, rcmp, rb[33:0], ra[33:29]};      // the vertices' exponents: the record's bits 235 .. 246
+`else
             4'd3: eb <= {21'b0, rz, rcmp, rb[33:0], ra[33:29]};
+`endif
             4'd4: eb <= {rtex, rtsp};
             4'd5: eb <= {xr_c[9:0], rb[26:0], ra[26:0]};
             4'd6: eb <= {yr_d[9:0], rb[26:0], ra[26:0]};
@@ -1312,15 +1393,16 @@ module gpu_ta import gpu_ta_pkg::*; #(
     end
     always_comb begin
         pg_start = 1'b0;
-`ifdef TA_DIVR4
-        pg_entry = PG_TRI4;
-`else
-        pg_entry = PG_TRI;
+        pg_entry = PG_TRI4;                     // (the divider of two bits a clock, TA_DIVR4, is the only one the micro-program has a triangle for)
+`ifdef GB_VEXP
+        if (far_tri) pg_entry = PG_TRIF;
 `endif
         tri_init = 1'b0; emit_start = 1'b0;
         // (a vertex's next program starts as the one before issues its last operation: the pipeline is in order, and none
         // of them reads what another one of the same parameter writes)
-        if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0 && pg_ok) begin pg_start = 1'b1; pg_entry = pg_of(todo_i); end
+        if ((mst == M_PROG || (mst == M_PWAIT && pg_done)) && todo != 0 && pg_ok) begin
+            pg_start = 1'b1; pg_entry = pg_of(todo_i);
+        end
         if (mst == M_TRI && tri_go) begin pg_start = 1'b1; tri_init = 1'b1; end
 `ifdef WI_NOBINGATE
         if (mst == M_EMIT && emit_ok && fc_le16) begin
@@ -1452,7 +1534,12 @@ module gpu_ta import gpu_ta_pkg::*; #(
                 else if (c_vtx && !c_gok && tri_due) begin
 `endif
 `ifdef TA_ECULL
+`ifdef GB_VEXP
+                    // (a triangle with a far vertex is not judged by the saturated coordinates: its program tells)
+                    if (strip_v && ec_rdy && ec_kill && vexp[0] == 4'd0 && vexp[1] == 4'd0 && vexp[2] == 4'd0) begin mst <= M_IN; seq_vdone <= vdone_pend; end
+`else
                     if (strip_v && ec_rdy && ec_kill) begin mst <= M_IN; seq_vdone <= vdone_pend; end        // (as M_NEXT after a program that stopped)
+`endif
                     else mst <= M_TRI;
                     spr_t2 <= 1'b0; par_t <= strip_v && par;
 `else
@@ -1464,6 +1551,19 @@ module gpu_ta import gpu_ta_pkg::*; #(
                     if (strip_v) begin rs0 <= vslot == 2'd2 ? 2'd0 : vslot + 2'd1; rs1 <= vslot == 2'd0 ? 2'd2 : vslot - 2'd1; rs2 <= vslot; end
 `endif
                     else begin rs0 <= 2'd0; rs1 <= 2'd1; rs2 <= 2'd2; end
+`ifdef GB_VEXP
+                    rsf <= strip_v ? vslot : 2'd2; far_tri <= 1'b0; fr_s[0] <= 4'd0; fr_s[1] <= 4'd0;
+                    if (strip_v && !mv_list && !is_sprite) begin
+                        // the roles are rotated (the orientation stays) so that vertex 0 is in range
+                        if (vexp[vr_o] == 4'd0) begin
+                            far_tri <= vexp[vr_m] != 4'd0 || vexp[vslot] != 4'd0; fr_s[0] <= vexp[vr_m]; fr_s[1] <= vexp[vslot];
+                        end else if (vexp[vr_m] == 4'd0) begin
+                            rs0 <= vr_m; rs1 <= vslot; rs2 <= vr_o; far_tri <= 1'b1; fr_s[0] <= vexp[vslot]; fr_s[1] <= vexp[vr_o];
+                        end else if (vexp[vslot] == 4'd0) begin
+                            rs0 <= vslot; rs1 <= vr_o; rs2 <= vr_m; far_tri <= 1'b1; fr_s[0] <= vexp[vr_o]; fr_s[1] <= vexp[vr_m];
+                        end
+                    end
+`endif
                 end else begin
                     mst <= M_IN; seq_vdone <= vdone_pend;
 `ifdef TA_STREAM

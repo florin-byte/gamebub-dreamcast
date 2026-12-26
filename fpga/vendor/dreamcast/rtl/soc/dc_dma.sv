@@ -164,7 +164,7 @@ module dc_dma (
     logic        s_lo, s_spr, s_tex, s_vol;     // the shadow of the TA parser's state
     logic [2:0]  s_l;
     logic [1:0]  s_ct;
-    logic [4:0]  le_pend, le_q;
+    logic [5:0]  le_pend [5], le_out [5];   // the list ends the scan found in this transfer; those still to be raised (one a clock)
     logic        rq_s;                          // the request at the port is the scan's (a single beat)
 `ifdef PV_TQ4
     localparam int TQ = 4;                      // the requests in flight: the scan's single beats are bound by the read's latency, not by the port
@@ -251,7 +251,8 @@ module dc_dma (
             default: ;
         endcase
 `ifdef PV_EARLY
-        le_early <= le_q; le_q <= 5'd0; pv_eon <= 1'b0;
+        for (int l = 0; l < 5; l++) begin le_early[l] <= le_out[l] != 6'd0; if (le_out[l] != 6'd0) le_out[l] <= le_out[l] - 6'd1; end
+        pv_eon <= 1'b0;
         begin : early_blk
             logic acc, dn, r_want, s_want, pk_r, pk_s, pop, psh;
             logic [23:5] n_src, n_end;
@@ -290,12 +291,21 @@ module dc_dma (
                         s_tex <= sw[3]; s_ct <= sw[5:4]; s_vol <= sw[6]; s_spr <= sw_pt == 3'd5 && !sw_mv;
                         if (!s_lo) begin s_lo <= 1'b1; s_l <= sw_l; end
                     end
-                    if (sw_pt == 3'd0 && s_lo) begin le_pend[s_l] <= 1'b1; s_lo <= 1'b0; end
+                    if (sw_pt == 3'd0) begin
+                        if (s_lo) begin if (le_pend[s_l] != 6'd63) le_pend[s_l] <= le_pend[s_l] + 6'd1; s_lo <= 1'b0; end
+`ifdef TA_BEOL
+                        // an end of list with no list open ends the list its own word names (gpu_ta, TA_BEOL): one interrupt each
+                        else if (sw_l <= 3'd4 && le_pend[sw_l] != 6'd63) le_pend[sw_l] <= le_pend[sw_l] + 6'd1;
+`endif
+                    end
                 end
             end
             if (sc_act && sc_ru == 20'd0 && sc_rv == 20'd0) begin                // the range is scanned: the transfer is done for the software
                 sc_act <= 1'b0; pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], sc_a};
-                le_q <= le_pend; le_pend <= 5'd0;
+                for (int l = 0; l < 5; l++) begin
+                    le_out[l] <= (7'(le_out[l]) - 7'(le_out[l] != 6'd0) + 7'(le_pend[l])) > 7'd63 ? 6'd63 : 6'(7'(le_out[l]) - 7'(le_out[l] != 6'd0) + 7'(le_pend[l]));
+                    le_pend[l] <= 6'd0;
+                end
             end
             // ---- the ring: copies the queue's first range to its destination
             pop = 1'b0;
@@ -328,7 +338,7 @@ module dc_dma (
                 if (pv_len[24:0] == 25'd0) begin pv_go <= 1'b0; pv_busy <= 1'b0; pvr_end <= 1'b1; tcr2s <= 24'd0; chcr2s[1] <= 1'b1; sar2s <= {sar2s[28:24], 19'((sar2[23:3] + 21'd1) >> 2)}; end
                 else if (pv_ta && !rf_busy && ((qn == 2'd0 && ta_quiet && !ta_pst[9]) || (qn == 2'd1 && !q_rep[0]) || (qn == 2'd2 && pop))) begin
                     psh = 1'b1; pv_go <= 1'b0; pv_eon <= 1'b1;
-                    sc_act <= 1'b1; sc_a <= n_src; sc_ru <= n_len; sc_rv <= n_len; le_pend <= 5'd0;
+                    sc_act <= 1'b1; sc_a <= n_src; sc_ru <= n_len; sc_rv <= n_len; for (int l = 0; l < 5; l++) le_pend[l] <= 6'd0;
                     if (qn == 2'd0) begin                                         // (else the shadow goes on from the range before: an early one, nothing between them)
                         {s_lo, s_l, s_spr, s_tex, s_ct, s_vol} <= ta_pst[8:0]; sc_skip <= 1'b0;
                     end
@@ -426,7 +436,7 @@ module dc_dma (
             d <= D_IDLE; m_rd_req <= 1'b0; w_req <= 1'b0; s_req <= 1'b0;
             pe <= 1'b0; infl <= 2'd0; fpend <= 1'b0; fn <= 4'd0; res <= 4'd0;
 `ifdef PV_EARLY
-            qn <= 2'd0; sc_act <= 1'b0; sc_skip <= 1'b0; tn <= 3'd0; rq_s <= 1'b0; le_pend <= 5'd0; le_q <= 5'd0; le_early <= 5'd0; pv_eon <= 1'b0;
+            qn <= 2'd0; sc_act <= 1'b0; sc_skip <= 1'b0; tn <= 3'd0; rq_s <= 1'b0; for (int l = 0; l < 5; l++) begin le_pend[l] <= 6'd0; le_out[l] <= 6'd0; end le_early <= 5'd0; pv_eon <= 1'b0;
 `endif
             pv_go <= 1'b0; pv_busy <= 1'b0; g_go <= 1'b0; g_busy <= 1'b0; g_en <= 1'b0; g_dir <= 1'b0;
             sar2s <= '0; tcr2s <= '0; chcr2s <= '0; dmaors <= '0; pv_dsts <= '0; pv_lens <= '0; g_g2as <= '0; g_sh4s <= '0; g_size31 <= 1'b0; g_sizel <= '0;

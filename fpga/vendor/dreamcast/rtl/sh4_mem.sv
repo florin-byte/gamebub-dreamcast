@@ -96,6 +96,22 @@ module sh4_dcache (
   // ---------------------------------------------------------------- control registers
   logic [31:0] ccr; logic [4:2] qacr0, qacr1;       // (QACR0/1: only the AREA field, bits 4:2, is kept; the reserved bits read 0)
   logic        ccr_oce;
+`ifdef SQ_TLB
+  // GB-422: address translation for the store queues only (Ikaruga builds its display lists in RAM through them with MMUCR.AT = 1
+  // and QACR = 0). The UTLB's address array (0xF6000000 + entry * 256) and data array 1 (0xF7000000 + entry * 256) keep what is
+  // written and read back; an entry that is valid and whose page is in 0xE0000000..0xE3FFFFFF sets the physical megabyte of that
+  // megabyte of the store-queue area (1 MB pages, as the games that do this use). With AT = 1 a PREF burst goes there.
+  logic [9:0]  mmucr_q;                               // {SQMD, SV, 7'd0, AT} of MMUCR as written
+  logic [31:0] ua_mem [64], ud_mem [64];              // the two arrays as written
+  logic [31:0] ua_q, ud_q; logic rs_ua, rs_ud, rs_mmu;
+  logic [9:0]  sqm_mem [64];                          // per megabyte of the store-queue area: {valid, physical address bits 28:20}
+  logic        uw_v, uw_d; logic [5:0] uw_e; logic [31:0] uw_w;     // a write to one of the arrays, a clock later
+  logic [5:0]  sq_va; logic sq_at, sq_tr;
+  wire  [31:0] uw_a = uw_d ? ua_mem[uw_e] : uw_w;     // the entry's address word and data word after the write
+  wire  [31:0] uw_p = uw_d ? uw_w : ud_mem[uw_e];
+  wire  [9:0]  sqm_rd = sqm_mem[sq_va];
+  initial for (int i = 0; i < 64; i++) begin sqm_mem[i] = '0; ua_mem[i] = '0; ud_mem[i] = '0; end
+`endif
   assign ccr_oce = ccr[0];
   logic        ccr_ora, ccr_oix;
   assign ccr_ora = ccr[5];
@@ -539,6 +555,9 @@ module sh4_dcache (
         end
         if (creg_addr == 32'hFF000038) qacr0 <= creg_wdata[4:2];
         if (creg_addr == 32'hFF00003C) qacr1 <= creg_wdata[4:2];
+`ifdef SQ_TLB
+        if (creg_addr == 32'hFF000010) mmucr_q <= {creg_wdata[9:8], 7'd0, creg_wdata[0]};
+`endif
       end
       // The words are forgotten when the instruction that used them commits (a replay starts at a delay slot's branch, whose own
       // commit must not wipe them), and when an exception or interrupt is taken.
@@ -554,8 +573,18 @@ module sh4_dcache (
       case (sq_st)
         SQ_IDLE: if (pref_commit && w_sq) begin
           sq_sel <= w_addr[5]; sq_dest <= {(w_addr[5] ? qacr1 : qacr0), w_addr[25:5]}; sq_st <= SQ_WAIT;
+`ifdef SQ_TLB
+          sq_va <= w_addr[25:20]; sq_at <= mmucr_q[0]; sq_tr <= 1'b0;
+`endif
         end
+`ifdef SQ_TLB
+        SQ_WAIT: begin
+          if (sq_at && !sq_tr) begin sq_tr <= 1'b1; if (sqm_rd[9]) sq_dest[28:20] <= sqm_rd[8:0]; end      // (with AT = 1 the burst starts a clock later, the page in)
+          else if (wf_n == '0 && !o_v) sq_st <= SQ_B0;
+        end
+`else
         SQ_WAIT: if (wf_n == '0 && !o_v) sq_st <= SQ_B0;
+`endif
         SQ_B0: if (take) sq_st <= SQ_B1;
         SQ_B1: if (take) sq_st <= SQ_B2;
         SQ_B2: if (take) sq_st <= SQ_B3;
@@ -643,7 +672,22 @@ module sh4_dcache (
     rs_qa0 <= e_regpg && (e_addr[7:2] == 6'h0E);
     rs_qa1 <= e_regpg && (e_addr[7:2] == 6'h0F);
   end
+`ifdef SQ_TLB
+  always_ff @(posedge clk) begin
+    rs_mmu <= e_regpg && (e_addr[7:2] == 6'h04);
+    rs_ua  <= e_addr[31:24] == 8'hF6; rs_ud <= e_addr[31:23] == 9'h1EE;
+    ua_q <= ua_mem[e_addr[13:8]]; ud_q <= ud_mem[e_addr[13:8]];
+    uw_v <= st_commit && (w_addr[31:24] == 8'hF6 || w_addr[31:23] == 9'h1EE); uw_d <= w_addr[24]; uw_e <= w_addr[13:8]; uw_w <= w_data;
+    if (st_commit && w_addr[31:24] == 8'hF6)  ua_mem[w_addr[13:8]] <= w_data;
+    if (st_commit && w_addr[31:23] == 9'h1EE) ud_mem[w_addr[13:8]] <= w_data;
+    if (uw_v && uw_a[8] && uw_p[8] && uw_a[31:26] == 6'b111000) sqm_mem[uw_a[25:20]] <= {1'b1, uw_p[28:20]};
+    if (rst) begin mmucr_q <= '0; uw_v <= 1'b0; end
+  end
+  assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & {27'd0, qacr0, 2'd0}) | ({32{rs_qa1}} & {27'd0, qacr1, 2'd0})
+                    | ({32{rs_mmu}} & {22'd0, mmucr_q}) | ({32{rs_ua}} & ua_q) | ({32{rs_ud}} & ud_q);
+`else
   assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & {27'd0, qacr0, 2'd0}) | ({32{rs_qa1}} & {27'd0, qacr1, 2'd0});
+`endif
 `ifdef VERILATOR
   int iaa_n = 0;
   always_ff @(posedge clk) if (st_commit && w_addr[31:24] == 8'hF0) begin iaa_n <= iaa_n + 1; if (iaa_n < 8 || iaa_n % 256 == 0) $display("IAA store %0d: %h data %h", iaa_n, w_addr, w_data); end

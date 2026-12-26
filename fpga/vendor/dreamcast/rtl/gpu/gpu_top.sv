@@ -394,6 +394,7 @@ module gpu_top #(
         .clk, .rst, .in_valid(i_v), .in_ready(isp_ready), .in_op(i_op), .in_tx(i_tx), .in_ty(i_ty),
         .in_bgz(i_w ? r_bg_z[30:0] : cw[47:17]), .in_trans(i_w ? w_trans : cw[15]), .in_pt(i_w && w_pt), .in_presort(i_w && w_ps), .in_keep(i_w && w_kp), .in_first(i_w ? w_first : cw[16]),
         .in_x0(cw[67:48]), .in_y0(cw[87:68]), .in_x1(cw[107:88]), .in_y1(cw[127:108]), .in_x2(cw[147:128]), .in_y2(cw[167:148]),
+        .in_s0(i_w ? cw[286:283] : 4'd0), .in_s1(i_w ? cw[290:287] : 4'd0), .in_s2(i_w ? cw[294:291] : 4'd0),       // GB_VEXP: the record's bits 235 .. 246
         .in_bias(cw[170:168]), .in_ze(cw[178:171]), .in_z0(cw[210:179]), .in_dzx(cw[244:211]), .in_dzy(cw[278:245]),
         .in_tag(i_w ? w_tag : cw[302:279]), .in_cmp(i_w ? w_cmp : cw[305:303]), .in_zwd(i_w ? w_zwd : cw[306]),
         .in_mv(i_w && w_mv), .in_void(i_w && w_void),
