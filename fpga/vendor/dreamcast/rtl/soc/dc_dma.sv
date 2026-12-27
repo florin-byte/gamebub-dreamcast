@@ -67,6 +67,9 @@ module dc_dma (
     output logic        pv_out,                 // the PVR DMA has work: a start waiting, a scan, or units of a range not yet copied
     output logic        pv_act,                 // the same without a start that only waits for dc_top's deferred register writes (GB-419)
     output logic        pv_eon,                 // a pulse: a transfer to the TA FIFO started early
+`ifdef GB_RHOLD
+    output logic [15:0] dbg_d,                  // (GB-423) for the console's log: {pv_busy, pv_go, sc_act, qn, tn, d, g_busy, g_go, g_en, CHCR2.DE, DMAOR.DME}
+`endif
     output logic [4:0]  le_early,               // a pulse: the lists whose end the scan found (raised a clock after the transfer's end)
     output logic [1:0]  fen_v,                  // the main-RAM ranges not yet copied: [fen_lo, fen_hi) of the ring's entries (32-byte units)
     output logic [23:5] fen_lo0, fen_hi0, fen_lo1, fen_hi1
@@ -442,5 +445,8 @@ module dc_dma (
             sar2s <= '0; tcr2s <= '0; chcr2s <= '0; dmaors <= '0; pv_dsts <= '0; pv_lens <= '0; g_g2as <= '0; g_sh4s <= '0; g_size31 <= 1'b0; g_sizel <= '0;
         end
     end
+`ifdef GB_RHOLD
+    assign dbg_d = {pv_busy, pv_go, sc_act, qn, tn, d, g_busy, g_go, g_en, chcr2[0], dmaor[0]};
+`endif
 endmodule
 `default_nettype wire

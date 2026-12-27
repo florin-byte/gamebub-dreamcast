@@ -32,7 +32,11 @@ module dc_top #(
     parameter bit ISP_AUTOSORT = 1'b1,           // the translucent layers (0: for an area measurement only)
     parameter bit ISP_MODVOL = 1'b1,             // modifier volumes (0: no shadows)
     parameter int GPU_YUV    = 3,                // the texel decoders' YUV conversion (2: none: YUV422 textures show wrong colours)
+`ifdef GB_AICA_FX
+    parameter bit AICA_FX    = 1'b1,             // (GB-423) the GameBub build has the room: 25 of 34 games send voices to the effects DSP
+`else
     parameter bit AICA_FX    = 1'b0,             // the sound block's effects DSP and its output mixer (docs/audio-cuts.md): off in the Pocket's area budget
+`endif
     parameter bit VID_LONG   = 1'b0,             // the read-out asks for 32-beat reads of the video memory (dc_vmem's long read)
     parameter int VID_FD     = 256,              // the video read-out FIFO's depth in beats (gpu_fbread)
     parameter int VID_URG    = 64,               // ... and the fill below which its reads are urgent
@@ -392,7 +396,38 @@ module dc_top #(
     logic  ta_empty;                                     // the GPU's TA input FIFO is empty: a register write (TA_LIST_INIT, TA_LIST_CONT, ...) waits for the beats before it
 `ifdef PV_EARLY
     logic  divert, f_ap, dfr;                            // the head's Holly register write goes to the deferred queue; the queue's oldest is applied; writes are deferred
+`ifdef GB_RHOLD
+    // (GB-423) the CPU's writes to the registers a render reads while it runs (its target, clip, pixel format and scale, its lists and background) and a
+    // STARTRENDER wait while a render is under way, as on a console whose renderer has finished by then: the renderer here takes a start only when it is
+    // idle and reads those registers live, and Virtua Tennis starts a render 2.4 ms and 10.7 ms after another (a texture's and the screen's). The wait
+    // ends with the render, or after 2^24 clocks of it (a render that never ends must not stop the console). rh_loc covers the clocks between a STARTRENDER
+    // write and rend_busy. The log has the count of waits and the longest, in units of 512 clocks.
+    function automatic logic rreg(input logic [10:0] a);
+        return a == 11'h005 || a == 11'h008 || a == 11'h00B || a == 11'h012 || a == 11'h013 || a == 11'h018 || a == 11'h019 || a == 11'h01A || a == 11'h01B
+            || a == 11'h022 || a == 11'h023 || a == 11'h03D;
+    endfunction
+    logic [2:0]  rh_loc;
+    logic [24:0] rh_t;
+    logic [15:0] rh_n, rh_max;
+    logic        rh_q, rh_fw;                   // (rh_fw: the deferred queue's oldest write is one of them; rh_fa: its address. Both are given below, with the queue; PV_EARLY builds only)
+    logic [10:0] rh_fa;
+    wire         rh_on = (rend_busy || rh_loc != 3'd0) && !rh_t[24];
+    wire         rh_h  = rh_on && rreg({h.a[12:3], h_hi});
+    wire         rh_f  = rh_on && rreg(rh_fa);
+    wire         rh_w  = (h_v && h.t1[T_PVR] && rh_h) || (rh_fw && rh_f);             // a write is waiting
+    always_ff @(posedge clk) begin
+        rh_q <= rh_w;
+        if (reg_we && reg_addr == 11'h005) rh_loc <= 3'd7; else if (rh_loc != 3'd0) rh_loc <= rh_loc - 3'd1;
+        if (!rend_busy && rh_loc == 3'd0) rh_t <= '0; else if (rh_w && !rh_t[24]) rh_t <= rh_t + 25'd1;
+        if (rh_w && !rh_q && rh_n != 16'hFFFF) rh_n <= rh_n + 16'd1;
+        if (rh_t[24:9] > rh_max) rh_max <= rh_t[24:9];
+        if (rst) begin rh_loc <= '0; rh_t <= '0; rh_n <= '0; rh_max <= '0; end
+    end
+    wire   direct = h_v && h.t1[T_PVR] && !divert && !rd_uses_reg && ta_empty && !rh_h;
+`else
+    wire   rh_f = 1'b0;
     wire   direct = h_v && h.t1[T_PVR] && !divert && !rd_uses_reg && ta_empty;
+`endif
     logic [10:0] rf_ah;
     logic [31:0] rf_dh;
     assign reg_we    = direct || f_ap;
@@ -533,7 +568,13 @@ module dc_top #(
     always_ff @(posedge clk) begin fp_c <= fp_c + 1'b1; if (fp_c == '0) fp_h <= dbg_pc; end
 `ifdef GB_XPROBE
     // GB-420: the first exception with SR.BL = 1, in the sleep count's word and the two free ones: {PC, .., address accessed, {count, code}, PR = 1 arithmetic count}
+`ifdef GB_RHOLD
+    // (the last word: the render-register waits; the one before it, for a console that waits on a PVR DMA: the fences' state as it stands, with dc_dma's half put in by dc_sys:
+    //  {16 of dc_dma, ear, g_q, pv_out, pv_act, ta_quiet, the TA busy, its FIFO empty, a render busy, the write queue's head valid / Holly register / TA beat, deferred writes})
+    assign dbg_gb = {xp[31:0], fg_rb, fp_h, dbg_cn[63:32], 16'd0, ear, g_q, pv_out, pv_act, ta_quiet, ta_busy_g, ta_empty, rend_busy, h_v, h.t1[T_PVR], h.t1[T_TA], rf_n, rh_n, rh_max}; assign tr_q = '0; assign tr_n = '0;
+`else
     assign dbg_gb = {xp[31:0], fg_rb, fp_h, dbg_cn[63:32], xp[63:32], xp[79:64], xp[95:80]}; assign tr_q = '0; assign tr_n = '0;
+`endif
 `else
     assign dbg_gb = {fg_sl, fg_rb, fp_h, dbg_cn[63:32], 64'd0}; assign tr_q = '0; assign tr_n = '0;
 `endif
@@ -545,8 +586,11 @@ module dc_top #(
 `endif
     assign dfr    = ear || pv_eon || rf_n != 5'd0;
     assign divert = h_v && h.t1[T_PVR] && dfr && !wr_ex({h.a[12:3], h_hi});
-    assign f_ap   = rf_n != 5'd0 && !ear && !pv_eon && ta_empty && !rd_uses_reg && !(h_v && h.t1[T_PVR] && !divert);
+    assign f_ap   = rf_n != 5'd0 && !ear && !pv_eon && ta_empty && !rd_uses_reg && !(h_v && h.t1[T_PVR] && !divert) && !rh_f;
     assign rf_ah  = rf_a[rf_rp]; assign rf_dh = rf_d[rf_rp];
+`ifdef GB_RHOLD
+    assign rh_fa  = rf_ah; assign rh_fw = rf_n != 5'd0;
+`endif
     assign rf_busy = rf_n != 5'd0;
     always_ff @(posedge clk) begin
         c_ok <= wr_req && !c_acc && !c_blk;

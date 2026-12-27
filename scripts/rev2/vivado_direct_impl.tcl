@@ -169,14 +169,19 @@ proc main {} {
         set f [open $recipe_file r]; set recipe [string trim [read $f]]; close $f
         puts "IMPL_RECIPE=$recipe"
     }
-    if {$recipe eq "gb416"} {
+    if {$recipe eq "gb416" || $recipe eq "gb423"} {
         status running optimization
         opt_design -directive Explore
         status running placement
+        # GB-423: "gb423" asks the placer and the physical optimizer before routing for 0.25 ns more than the clock needs, then
+        # takes that back (placed WNS -0.99 instead of -1.91 on the same netlist, final -0.06 instead of -0.22).
+        set gbclk [get_clocks -quiet {_pll_io_clockOuts[1]}]
+        if {$recipe eq "gb423"} { if {![llength $gbclk]} {error "gb423: core clock not found"}; set_clock_uncertainty -setup 0.250 $gbclk }
         place_design -directive Default
         status running physical_optimization
         phys_opt_design -directive AggressiveExplore
         phys_opt_design -directive AlternateFlowWithRetiming
+        if {$recipe eq "gb423"} { set_clock_uncertainty -setup 0 $gbclk }
         status running routing
         route_design -directive AggressiveExplore -tns_cleanup
     } elseif {$recipe ne ""} {

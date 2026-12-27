@@ -483,7 +483,11 @@ module dc_sys #(
     logic [23:3] sp_rd_addr, sp_wr_addr;
     logic [7:0]  sp_wr_be;
     logic [15:0] sp_cnt;
-`ifdef GB_XPROBE
+`ifdef GB_RHOLD
+    logic [15:0] dm_dbg;                         // (GB-423) dc_dma's state, into the word dc_top leaves half empty
+    logic [15:0] oc_cab;                         // (GB-423) dc_onchip's cable port, in the place of the count of writes to ISTNRM
+    assign dbg_gb = {top_gb[191:64], dm_dbg, oc_cab, top_gb[31:0]};
+`elsif GB_XPROBE
     assign dbg_gb = top_gb;                      // (the spill count's place holds the PR = 1 arithmetic count)
 `else
     assign dbg_gb = {top_gb[191:16], sp_cnt};
@@ -536,6 +540,9 @@ module dc_sys #(
     wire         pb_dmac = pbr_o && pbr_a[22:19] == 4'd4;                   // (a read's)
     dc_dma u_dma (.clk, .rst, .h_sel(pbw_v && pbw_h), .h_we(1'b1), .h_addr(pbw_a[15:2]), .h_raddr(pbr_a[15:2]), .h_be(pb_be), .h_wdata(pb_wdata), .h_rdata(dm_h_rdata), .h_hit(dm_h_hit),
         .c_sel(pbw_v && pbw_o && pbw_a[22:19] == 4'd4), .c_we(1'b1), .c_addr(pbw_a[7:2]), .c_raddr(pbr_a[7:2]), .c_be(pb_be), .c_wdata(pb_wdata), .c_rdata(dm_c_rdata), .c_hit(dm_c_hit), .dmte2,
+`ifdef GB_RHOLD
+        .dbg_d(dm_dbg),
+`endif
         .pvr_end, .g2_end,
         .m_rd_req(dm_rd_req), .m_rd_addr(dm_rd_addr), .m_rd_burst(dm_rd_burst), .m_rd_ready(mrd_ready[4]), .m_rd_valid(mrd_valid[4]), .m_rd_data(bm_rd_data), .m_rd_last(bm_rd_last),
         .w_req(dm_w_req), .w_addr(dm_w_addr), .w_data(dm_w_data), .w_burst(dm_w_burst), .w_last(dm_w_last), .w_ready(dm_w_ready),
@@ -544,7 +551,13 @@ module dc_sys #(
         .fen_lo0(pe_lo0), .fen_hi0(pe_hi0), .fen_lo1(pe_lo1), .fen_hi1(pe_hi1));
     dc_hstore u_hstore (.clk, .p_sel(pbw_v && pbw_h), .p_we(1'b1), .p_addr(pbw_a[15:2]), .p_raddr(pbr_a[15:2]), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(hs_rdata));
     dc_onchip u_onchip (.clk, .rst, .p_sel(pbw_v && pbw_o), .p_we(1'b1), .p_addr(pbw_a), .p_raddr(pbr_a), .p_rd(xs == X_PB && pbr_o), .p_be(pb_be), .p_wdata(pb_wdata), .p_rdata(oc_rdata),
-        .dmte2, .irq_req(oc_irq_req), .irq_lvl(oc_irq_lvl), .irq_code(oc_irq_code), .tx_v(scif_tx_v), .tx_data(scif_tx));
+        .dmte2, .irq_req(oc_irq_req), .irq_lvl(oc_irq_lvl), .irq_code(oc_irq_code), .tx_v(scif_tx_v), .tx_data(scif_tx),
+`ifdef GB_RHOLD
+        .dbg_cab(oc_cab)
+`else
+        .dbg_cab()
+`endif
+        );
     logic [NM-1:0]    mrd_req, mrd_main, mrd_burst, mwr_req, mwr_main;
     logic [NM*21-1:0] mrd_addr, mwr_addr;
     logic [NM*64-1:0] mwr_data;

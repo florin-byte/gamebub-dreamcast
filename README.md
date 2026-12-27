@@ -50,6 +50,9 @@ Tested on my rev2 console, from CHD images. The list will grow.
 | Phantasy Star Online | runs |
 | Jet Grind Radio | runs |
 | Daytona USA | runs, below full speed |
+| Ikaruga | runs |
+| Virtua Tennis | runs |
+| Soulcalibur | runs |
 
 The games in this list do not run at full speed all the time, but to my eye they are playable on the console. I
 say that without knowing how the real console felt: I do not have one.

@@ -29,7 +29,8 @@ module dc_onchip (
     output logic [3:0]  irq_lvl,
     output logic [11:0] irq_code,
     output logic        tx_v,
-    output logic [7:0]  tx_data
+    output logic [7:0]  tx_data,
+    output logic [15:0] dbg_cab                 // (GB-423) the cable port as last read, for the console's log
 );
     wire [3:0] blk = p_addr[22:19];
     wire [5:0] reg6 = p_addr[7:2];              // word within the block's first 256 bytes
@@ -99,6 +100,22 @@ module dc_onchip (
         if (wr && blk == 4'd0 && reg6 == 6'h0C) pdtra <= m_pdtra[15:0];
         if (rst) begin pctra <= '0; pdtra <= '0; end
     end
+    // (GB-423, the console's log) the cable port as the game last read it: {PCTRA's bits of pins 9 and 8, PDTRA[9:8], the pins as read,
+    // a read gave something other than the RGB cable's 2, a read gave 0 (the VGA cable), the reads counted up to 63}
+    logic [3:0]  cb_dir;
+    logic [1:0]  cb_out, cb_pin;
+    logic        cb_ne, cb_z;
+    logic [5:0]  cb_n;
+    always_ff @(posedge clk) begin
+        if (p_rd && p_raddr[22:19] == 4'd0 && p_raddr[7:2] == 6'h0C) begin
+            cb_dir <= pctra[19:16]; cb_out <= pdtra[9:8]; cb_pin <= pin[9:8];
+            if (pin[9:8] != 2'd2) cb_ne <= 1'b1;
+            if (pin[9:8] == 2'd0) cb_z <= 1'b1;
+            if (cb_n != 6'h3F) cb_n <= cb_n + 6'd1;
+        end
+        if (rst) begin cb_dir <= '0; cb_out <= '0; cb_pin <= '0; cb_ne <= 1'b0; cb_z <= 1'b0; cb_n <= '0; end
+    end
+    assign dbg_cab = {cb_dir, cb_out, cb_pin, cb_ne, cb_z, cb_n};
     // ---------------------------------------------------------------------------------------- INTC
     logic [15:0] icr, ipra, iprb, iprc;
     wire  [31:0] m_icr = merge({16'd0, icr}, p_wdata, p_be), m_ipra = merge({16'd0, ipra}, p_wdata, p_be),

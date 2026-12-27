@@ -34,6 +34,7 @@ module gpu_fbread #(
     input  logic [8:0]  reg_addr,
     input  logic [31:0] reg_wdata,
     input  logic        rs_x,                   // (the 240p build, gpu_top): the picture was drawn at half its width: half of each line's words are
+    input  logic [1:0]  fo,                     // (GB-423) {on, FB_R_SOF2}: both fields show that one of the two field pictures (the last one a render finished), from the first field's line
     input  logic        rs_y,                   // read, each pixel shown twice; at half its height: the lines follow each other at half the step, both fields from FB_R_SOF1
     // ---- from gpu_spg
     input  logic        ce,
@@ -61,7 +62,7 @@ module gpu_fbread #(
     output logic [31:0] dbg_uf              // observation: the state at the first late pixel of the last run: {line, pixel clock count, fetcher state, vact lact drain wv pv hv, FIFO fill / 256}
 );
     // ---- registers
-    logic        r_en, r_ld, r_blankv, r_pd;
+    logic        r_en, r_ld, r_blankv, r_pd, r_il;
     logic [1:0]  r_depth;
     logic [2:0]  r_concat;
     logic [20:0] r_sof1, r_sof2;
@@ -71,7 +72,7 @@ module gpu_fbread #(
     logic [23:0] r_border;
     always_ff @(posedge clk) begin
         if (rst) begin
-            r_en <= 1'b0; r_ld <= 1'b0; r_blankv <= 1'b1; r_pd <= 1'b1; r_depth <= '0; r_concat <= '0; r_sof1 <= '0;
+            r_en <= 1'b0; r_ld <= 1'b0; r_il <= 1'b0; r_blankv <= 1'b1; r_pd <= 1'b1; r_depth <= '0; r_concat <= '0; r_sof1 <= '0;
             r_sof2 <= '0; r_xs <= '0; r_ys <= '0; r_mod <= '0; r_startx <= 10'h09D; r_sy1 <= 10'h015; r_sy2 <= 10'h015;
             r_fmode <= '0; r_border <= '0;
         end else if (reg_we) case (reg_addr)
@@ -80,6 +81,7 @@ module gpu_fbread #(
             9'h014: r_sof1 <= reg_wdata[22:2];                                              // 0x050 FB_R_SOF1
             9'h015: r_sof2 <= reg_wdata[22:2];                                              // 0x054 FB_R_SOF2
             9'h017: begin r_xs <= reg_wdata[9:0]; r_ys <= reg_wdata[19:10]; r_mod <= reg_wdata[29:20]; end  // 0x05C FB_R_SIZE
+            9'h034: r_il <= reg_wdata[4];                                                   // 0x0D0 SPG_CONTROL: interlace
             9'h03A: begin r_blankv <= reg_wdata[3]; r_fmode <= reg_wdata[7:4]; r_pd <= reg_wdata[8]; end    // 0x0E8 VO_CONTROL
             9'h03B: r_startx <= reg_wdata[9:0];                                             // 0x0EC VO_STARTX
             9'h03C: begin r_sy1 <= reg_wdata[9:0]; r_sy2 <= reg_wdata[25:16]; end           // 0x0F0 VO_STARTY
@@ -93,8 +95,8 @@ module gpu_fbread #(
         f_sx  <= hc == r_startx;
         // (GB-419) at half height both fields show the same picture (FB_R_SOF1), so both start on the first field's line: with the PAL modes'
         // VO_STARTY (0x2D / 0x2E) the picture moved a line up and down, a field after the other, on a display that does not weave the fields
-        m_cur <= lc + 10'd2 == ((field && !rs_y) ? r_sy2 : r_sy1);
-        m_f0  <= ((field_nx && !rs_y) ? r_sy2 : r_sy1) == 10'd1;
+        m_cur <= lc + 10'd2 == ((field && !rs_y && !fo[1]) ? r_sy2 : r_sy1);
+        m_f0  <= ((field_nx && !rs_y && !fo[1]) ? r_sy2 : r_sy1) == 10'd1;
     end
     wire lev   = ce && (ev_line || ev_field);
     wire match = r_en && (ev_field ? m_f0 : m_cur);
@@ -130,7 +132,11 @@ module gpu_fbread #(
     wire         b_last = rb == 11'd0;
     logic [10:0] xsm;                           // one line to the next: FB_R_SIZE.x + modulus words, halved at half height (both registered, as the v0.2 module's step was)
     logic        rsy_q;
-    wire  [20:0] l_step = rsy_q ? 21'({1'b0, xsm} >> 1) : 21'(xsm);
+    // (GB-423) half of the step only when the display is interlaced: there FB_R_SIZE's modulus skips the other field's line, and half of
+    // two lines is the drawn picture's line. A progressive display (the VGA cable's 480p, modulus 1) steps one line already: half of it
+    // was half a line, a drawn line and the unused half of its row in turn (Ikaruga). It shows the drawn lines once each, half as many.
+    wire         rsy_p  = rsy_q && !r_il;
+    wire  [20:0] l_step = (rsy_q && r_il) ? 21'({1'b0, xsm} >> 1) : 21'(xsm);
     always_ff @(posedge clk) begin xsm <= 11'(r_xs) + 11'(r_mod); rsy_q <= rs_y; end
     wire  [10:0] xsw    = rs_x ? 11'({1'b0, r_xs[9:1]}) : 11'(r_xs);      // the line's words less one
     wire  [10:0] xsl    = xsw + 11'(la[0]);
@@ -167,7 +173,7 @@ module gpu_fbread #(
             default: ;
         endcase
         if (f_start && st != F_DATA && !(st == F_REQ && vm_req)) begin
-            f_start <= flush; la <= (fsel && !rs_y) ? r_sof2 : r_sof1; lines <= r_ys; rep <= 1'b0; st <= F_LINE;
+            f_start <= flush; la <= ((fo[1] ? fo[0] : fsel) && !rs_y) ? r_sof2 : r_sof1; lines <= rsy_p ? {1'b0, r_ys[9:1]} : r_ys; rep <= 1'b0; st <= F_LINE;
         end
         if (rst) begin st <= F_IDLE; f_start <= 1'b0; fw_we <= 1'b0; lg <= 1'b0; end
     end

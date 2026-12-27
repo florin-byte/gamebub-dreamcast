@@ -102,15 +102,20 @@ module sh4_dcache (
   // written and read back; an entry that is valid and whose page is in 0xE0000000..0xE3FFFFFF sets the physical megabyte of that
   // megabyte of the store-queue area (1 MB pages, as the games that do this use). With AT = 1 a PREF burst goes there.
   logic [9:0]  mmucr_q;                               // {SQMD, SV, 7'd0, AT} of MMUCR as written
-  logic [31:0] ua_mem [64], ud_mem [64];              // the two arrays as written
+  // The two arrays as written, for reading back: block RAM, one registered read each (a read of the entry being written gives
+  // the old word, as the code says; the attribute has the tool keep that).
+  (* ram_style = "block", rw_addr_collision = "yes" *) logic [31:0] ua_mem [64], ud_mem [64];
+  // What the map below needs of each entry, in LUT RAM (read in the clock after a write of the other array):
+  logic [7:0]  sa_mem [64];                           // of the address word: {V, page in 0xE0000000..0xE3FFFFFF, megabyte (bits 25:20)}
+  logic [9:0]  sd_mem [64];                           // of the data word: {V, physical address bits 28:20}
   logic [31:0] ua_q, ud_q; logic rs_ua, rs_ud, rs_mmu;
   logic [9:0]  sqm_mem [64];                          // per megabyte of the store-queue area: {valid, physical address bits 28:20}
   logic        uw_v, uw_d; logic [5:0] uw_e; logic [31:0] uw_w;     // a write to one of the arrays, a clock later
   logic [5:0]  sq_va; logic sq_at, sq_tr;
-  wire  [31:0] uw_a = uw_d ? ua_mem[uw_e] : uw_w;     // the entry's address word and data word after the write
-  wire  [31:0] uw_p = uw_d ? uw_w : ud_mem[uw_e];
+  wire  [7:0]  uw_a = uw_d ? sa_mem[uw_e] : {uw_w[8], uw_w[31:26] == 6'b111000, uw_w[25:20]};   // the entry after the write
+  wire  [9:0]  uw_p = uw_d ? {uw_w[8], uw_w[28:20]} : sd_mem[uw_e];
   wire  [9:0]  sqm_rd = sqm_mem[sq_va];
-  initial for (int i = 0; i < 64; i++) begin sqm_mem[i] = '0; ua_mem[i] = '0; ud_mem[i] = '0; end
+  initial for (int i = 0; i < 64; i++) begin sqm_mem[i] = '0; ua_mem[i] = '0; ud_mem[i] = '0; sa_mem[i] = '0; sd_mem[i] = '0; end
 `endif
   assign ccr_oce = ccr[0];
   logic        ccr_ora, ccr_oix;
@@ -225,17 +230,19 @@ module sh4_dcache (
     // The banks are written a clock later, from registers (the write's address and enable are the end of the commit's decision and fan out to all the RAMs). A read in the
     // clock between does not see that write in the RAM: flags formed beside the read (the same entry; the same tag and valid) stand in for the bank's compare.
     logic [NBK-1:0] tws_we, tws_v, tby_q, tbh_q;
-    logic [8:0]     tws_a;   logic [14:0] tws_t;
-    wire ex_ix = e_addr[13:5] == tws_a, ex_tg = e_addr[28:14] == tws_t;
+    logic [8:0]     tws_a;   logic [14:0] tws_t, twt_q;
+    wire ex_ix = e_addr[13:5] == tws_a;
+    wire tw_tg = ea_q[28:14] == twt_q;
     always_ff @(posedge clk) begin
       tws_we <= we_b;  tws_a <= tag_wa[8:0];  tws_t <= tag_wd[14:0];
       for (int j = 0; j < NBK; j++) tws_v[j] <= tag_wd[15] && !(oaa_w && w_data[IH:14] != (IW-9)'(j));
       tby_q <= tws_we & {NBK{ex_ix}};
-      tbh_q <= tws_we & tws_v & {NBK{ex_ix & ex_tg}};
+      // (the tag of that write is compared a clock later, with the registered address beside the banks' own compare: the address's high bits are the last out of the adder)
+      tbh_q <= tws_we & tws_v & {NBK{ex_ix}};  twt_q <= tws_t;
     end
     for (k = 0; k < NBK; k++) begin : g_bank
       sh4_sdp #(.AW(9), .DW(16)) tags (.clk, .ra(e_addr[13:5]), .rq(tq[k]), .we(tws_we[k]), .be(2'b11), .wa(tws_a), .wd({tws_v[k], tws_t}));
-      assign hit_b[k] = tby_q[k] ? tbh_q[k] : (tq[k][15] && (tq[k][14:0] == ea_q[28:14]));
+      assign hit_b[k] = tby_q[k] ? (tbh_q[k] && tw_tg) : (tq[k][15] && (tq[k][14:0] == ea_q[28:14]));
     end
 `ifdef VERILATOR
     // the same banks written at once: the hits must be the same in every clock
@@ -532,6 +539,9 @@ module sh4_dcache (
     ici_pulse <= 1'b0;
     if (rst) begin
       st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= '0; wf_r <= '0; wf_n <= '0;
+`ifdef SQ_TLB
+      mmucr_q <= '0;
+`endif
       ub_v <= 2'b00; ub_rp <= 1'b0; ub_slot <= 1'b0; ub_used <= 1'b0; sq_st <= SQ_IDLE; kind_fill <= 1'b0; beat <= 2'd0;
       fhv <= 1'b0; bin <= 4'd0; wf_hi <= 1'b0; sq_nz <= 1'b0; kind_pf <= 1'b0; pf_v <= 1'b0; pf_rdy <= 1'b0; pf_bad <= 1'b0; pf_invd <= 1'b0; pf_last_q <= 1'b0; dm_v <= 1'b0;
     end else begin
@@ -680,8 +690,10 @@ module sh4_dcache (
     uw_v <= st_commit && (w_addr[31:24] == 8'hF6 || w_addr[31:23] == 9'h1EE); uw_d <= w_addr[24]; uw_e <= w_addr[13:8]; uw_w <= w_data;
     if (st_commit && w_addr[31:24] == 8'hF6)  ua_mem[w_addr[13:8]] <= w_data;
     if (st_commit && w_addr[31:23] == 9'h1EE) ud_mem[w_addr[13:8]] <= w_data;
-    if (uw_v && uw_a[8] && uw_p[8] && uw_a[31:26] == 6'b111000) sqm_mem[uw_a[25:20]] <= {1'b1, uw_p[28:20]};
-    if (rst) begin mmucr_q <= '0; uw_v <= 1'b0; end
+    if (uw_v && !uw_d) sa_mem[uw_e] <= uw_a;
+    if (uw_v &&  uw_d) sd_mem[uw_e] <= uw_p;
+    if (uw_v && uw_a[7] && uw_p[9] && uw_a[6]) sqm_mem[uw_a[5:0]] <= {1'b1, uw_p[8:0]};
+    if (rst) uw_v <= 1'b0;                       // (mmucr_q is reset in the block that writes it: one block may drive a register)
   end
   assign creg_rdata = ({32{rs_ccr}} & ccr) | ({32{rs_qa0}} & {27'd0, qacr0, 2'd0}) | ({32{rs_qa1}} & {27'd0, qacr1, 2'd0})
                     | ({32{rs_mmu}} & {22'd0, mmucr_q}) | ({32{rs_ua}} & ua_q) | ({32{rs_ud}} & ud_q);

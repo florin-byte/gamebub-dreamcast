@@ -261,11 +261,13 @@ module tsp_tcache #(
     logic [19:0] cb3;
     logic [11:0] cbp3;                          // cb3[19:8] + 1, formed a stage ahead: the code-book address is then an 8-bit add and a select
     logic [5:0]  ps3;
+    logic        yt3;                           // (GB-423) a twiddled YUV422 texture: a texel's pair is the texel to its right, two places on in the 64-bit word
     logic        m3q, m3p4, m3p8, m3h;                  // the K3 format as one-hot flags (registered with f3 / q3): the select of w4 is an AND-OR
     always_ff @(posedge clk) begin
         for (int k = 0; k < 4; k++) lo3[k] <= a2[k][2:0];
         n3 <= n2; s3 <= s2; f3 <= f2; q3 <= q2 && !x2; cb3 <= cb2; cbp3 <= cb2[19:8] + 12'd1;
         m3q <= q2 && !x2; m3p4 <= !(q2 && !x2) && f2 == 3'd5; m3p8 <= !(q2 && !x2) && f2 == 3'd6; m3h <= !(q2 && !x2) && f2 != 3'd5 && f2 != 3'd6; ps3 <= ps2; x3 <= x2;
+        yt3 <= f2 == 3'd3 && !ps2[5];
     end
 
     // ---- K3: select from the words
@@ -279,7 +281,8 @@ module tsp_tcache #(
     always_ff @(posedge clk) begin
         for (int k = 0; k < NL; k++) begin
             logic [31:0] h; logic [7:0] by; logic [3:0] nb;
-            h  = lo3[k][2] ? dt_q[k][63:32] : dt_q[k][31:0];
+            h  = yt3 ? (lo3[k][1] ? {dt_q[k][63:48], dt_q[k][31:16]} : {dt_q[k][47:32], dt_q[k][15:0]})
+                     : lo3[k][2] ? dt_q[k][63:32] : dt_q[k][31:0];
             by = dt_q[k][8*lo3[k] +: 8];
             nb = n3[k] ? by[7:4] : by[3:0];
             // VQ: {the code book's base bits 19:8, the index byte}; the sum (cb3 + by) is made in K4, from registers (the data RAM's word ->
@@ -288,7 +291,7 @@ module tsp_tcache #(
                    | ({32{m3p4}} & 32'({ps3, nb}))
                    | ({32{m3p8}} & 32'({ps3[5:4], by}))
                    | ({32{m3h}}  & h);
-            o4[k] <= lo3[k][1];
+            o4[k] <= yt3 ? lo3[k][2] : lo3[k][1];
         end
         s4 <= s3; f4 <= f3; q4 <= q3; pq4 <= !x3 && !q3 && (f3 == 3'd5 || f3 == 3'd6);
         cbl4 <= cb3[7:0]; cbp4 <= cbp3;

@@ -140,7 +140,8 @@ public:
     uint64_t comparisons=0,edge_checks=0;
     int max_error=0;
     std::deque<Expected> pipe;
-    Sim(bool l,bool il):lcd(l),interlace(il),next_d(l?46297:18521),display_half(next_d) {
+    bool vga=false;     // (GB-423) the VGA cable's 480p: a pixel enable at 27 MHz, 525 lines, the picture on the first lines
+    Sim(bool l,bool il,bool v=false):lcd(l),interlace(il),vga(v),next_d(l?46297:18521),display_half(next_d) {
         d.clk=d.clk_sys=d.display_clk=0;
         d.rst=d.rst_sys=d.display_rst=1;d.running=1;
         d.vid_ce=d.vid_hs=d.vid_vs=d.vid_de=d.vid_rgb=d.vid_field=d.vid_il=0;
@@ -155,11 +156,11 @@ public:
         acc+=27;
         bool tick=acc>=150;
         if(tick) acc-=150;
-        bool ce=tick && ph;
+        bool ce=tick && (ph || vga);
         if(tick) ph^=1;
         d.vid_ce=ce;
         if(!ce) return;
-        const int len=interlace?858*262+429:858*263;
+        const int len=vga?858*525:interlace?858*262+429:858*263;
         if(field_pos==len) {source_id++;field_start=pixel_count;field_pos=0;ram.field_end();}
         int h=int(pixel_count%858),line=int(pixel_count/858);
         int first=int((field_start+857)/858)+20;
@@ -268,6 +269,8 @@ int main(int argc,char** argv) {
     try {
         for(int rows:{240,239,224}) { g_rows=rows; std::cout<<"source lines "<<rows<<"\n";
             for(bool lcd:{false,true}) for(bool il:{false,true}) {Sim s(lcd,il);s.run();} }
+        g_rows=239; std::cout<<"480p, source lines 239\n";
+        for(bool lcd:{false,true}) {Sim s(lcd,false,true);s.run();}
         std::cout<<"PASS filter="<<TEST_FILTER<<" latency="<<TEST_LATENCY<<"\n";
         return 0;
     } catch(const std::exception& e) {std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}

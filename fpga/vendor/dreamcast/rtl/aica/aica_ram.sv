@@ -80,7 +80,8 @@ module aica_bram #(parameter AW = 7, parameter W = 16) (
     input  logic [AW-1:0] wa,
     input  logic [W-1:0]  d
 );
-    (* ramstyle = "M10K" *) logic [W-1:0] m [1 << AW];
+    // (GB-423) the effects DSP's and the mixer's memories are 128 words at most: LUT RAM on the Artix, whose block RAMs the rest of the console needs
+    (* ramstyle = "M10K", ram_style = "distributed" *) logic [W-1:0] m [1 << AW];
     initial for (int i = 0; i < (1 << AW); i++) m[i] = '0;
     always_ff @(posedge clk) begin
         if (we) m[wa] <= d;

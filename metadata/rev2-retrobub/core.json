@@ -75,7 +75,7 @@
       "address": "0x00000060"
     },
     {
-      "name": "x_dbl",
+      "name": "rhold",
       "address": "0x00000070"
     },
     {
@@ -83,7 +83,7 @@
       "address": "0x00000078"
     },
     {
-      "name": "x_ea",
+      "name": "dma_cab",
       "address": "0x0000006C"
     }
   ]
