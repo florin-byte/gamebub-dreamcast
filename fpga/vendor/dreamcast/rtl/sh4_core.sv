@@ -56,6 +56,9 @@ module sh4_core
   output logic        dr_req,         // any load / store / maintenance access in EX (the cache reads its tags now)
   output logic        dr_st,          // ... and it is not a load
   output logic [31:0] dr_addr,
+`ifdef GB_EAT
+  output logic [35:0] dr_ixt,         // dr_addr[13:5] in four more copies, each from an adder of its own (the operand cache's tag banks, a pair a copy)
+`endif
   output logic [1:0]  dr_size,
   output logic        dr_regpg,       // dr_addr[31:8] == FF0000 (the on-chip register page), formed without the full carry chain
   output logic        dr_mv,          // a genuine load is in MEM (not flushed, no exception): the cache may act on a miss
@@ -693,6 +696,16 @@ module sh4_core
   assign dr_req  = ev & is_memop(e.u);       // speculative: faults and on-chip registers are sorted out in MEM
   assign dr_st   = ~e.u.is_ld;
   assign dr_addr = ls_ea;
+`ifdef GB_EAT
+  // GB-431: the line index of the address fans out to every LUT RAM of the tag banks (1070 loads a bit, 2.1 ns of route in build b45, the worst path).
+  // Four more adders of the low 14 bits, kept apart, one for each pair of banks: the same value, a quarter of the loads each.
+  (* dont_touch = "true", keep = "true" *) logic [13:0] ea_t0, ea_t1, ea_t2, ea_t3;
+  assign ea_t0 = opa2[13:0] + opr[13:0];
+  assign ea_t1 = opa2[13:0] + opr[13:0];
+  assign ea_t2 = opa2[13:0] + opr[13:0];
+  assign ea_t3 = opa2[13:0] + opr[13:0];
+  assign dr_ixt = {ea_t3[13:5], ea_t2[13:5], ea_t1[13:5], ea_t0[13:5]};
+`endif
   assign dr_size = e.u.sz;
 
   // control-register read
@@ -1077,7 +1090,13 @@ module sh4_core
   assign irq_ok = sleep_q ? (nmi_in | lvl_ok) : ((nmi_in & (~sr_bl | nmi_bl_en_r)) | (lvl_ok & ~sr_bl));
   assign boundary = ~(ib0.v & ib0.ds) & ~(~ib0.v & dqds) & ~(ib0.v ? (ib0.sq & (ib0.sqstep != 3'd0)) : (dq_v & (dstep != 3'd0))) & ~rr_any & ~rp_wait;
   logic irq_ok_r;                                           // the acceptance condition one cycle old (the pipe is drained before it is acted on)
+`ifdef GB_IRQBL
+  // not across an exception's start: irq_ok of the cycles up to x_fire still has the SR.BL (and the mask) of before it, and an interrupt taken on it at the
+  // handler's first instruction overwrites SPC / SSR (the handler then returns to itself for ever: Hydro Thunder, ECW, Samba de Amigo)
+  always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any & ~x_busy & ~x_start;
+`else
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
+`endif
   assign irq_hold = irq_ok_r & boundary & ~x_busy;
   assign irq_go   = irq_hold & pipe_empty;
   assign fpx_go   = fpu_exc_v & ~x_busy & pipe_empty & ~take;

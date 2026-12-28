@@ -53,6 +53,11 @@ Tested on my rev2 console, from CHD images. The list will grow.
 | Ikaruga | runs |
 | Virtua Tennis | runs |
 | Soulcalibur | runs |
+| Grand Theft Auto 2 | runs |
+| Vanishing Point | runs |
+| Hydro Thunder | runs |
+| ECW Hardcore Revolution | runs |
+| Samba de Amigo | runs |
 
 The games in this list do not run at full speed all the time, but to my eye they are playable on the console. I
 say that without knowing how the real console felt: I do not have one.

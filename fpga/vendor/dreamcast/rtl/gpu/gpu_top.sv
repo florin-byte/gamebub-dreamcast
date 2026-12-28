@@ -174,8 +174,31 @@ module gpu_top #(
     logic [22:0] fr_sof, t0, t1;
     wire  [22:0] rs_sof = r_wfield2 ? r_fbw_sof2[22:0] : r_fbw_sof[22:0];
     wire         dw_m0 = tv0 && fr_sof == t0, dw_m1 = tv1 && fr_sof == t1;
+`ifdef GB_RS2
+    // (GB-427) Hydro Thunder turns the read-out off and on again every field (FB_R_CTRL 0, then 5): the depth of a write with the enable bit
+    // off is not a new depth, and the picture is not one the program wrote.
+    wire         fr_new = rw_we && ((rw_a == 9'h017 && rw_d[29:0] != fr_size) || (rw_a == 9'h011 && rw_d[0] && rw_d[3:2] != fr_depth));
+    // (GB-427) the render is at half size when its scene's vertices were halved, whatever FB_X_CLIP / FB_Y_CLIP say: Grand Theft Auto 2 clips
+    // to 638 x 478, Vanishing Point draws its menus in bands (FB_Y_CLIP 0 .. 63, then 64 .. 479). The TA's choice is kept for the last two
+    // parameter areas (TA_ISP_BASE's megabyte at TA_LIST_INIT) and looked up with PARAM_BASE's at STARTRENDER; a render of neither (the
+    // snapshot's own, a scene the program wrote into the memory itself) goes by the clip registers as before.
+    logic [22:20] lb0, lb1;
+    logic        lv0, lv1, lx0, ly0, lx1, ly1;
+    wire         lh0 = lv0 && lb0 == r_ta_isp_base[22:20];
+    wire         lk0 = lv0 && lb0 == r_param_base, lk1 = lv1 && lb1 == r_param_base;
+    always_ff @(posedge clk) begin
+        if (ta_list_init) begin
+            if (!lh0) begin lb1 <= lb0; lv1 <= lv0; lx1 <= lx0; ly1 <= ly0; end
+            lb0 <= r_ta_isp_base[22:20]; lv0 <= 1'b1; lx0 <= r_ta_clip_x >= 6'd19; ly0 <= r_ta_clip_y >= 4'd14;
+        end
+        if (rst) begin lv0 <= 1'b0; lv1 <= 1'b0; end
+    end
+    wire         rl_x = lk0 ? lx0 : lk1 ? lx1 : r_xclip_max >= 11'd639;
+    wire         rl_y = lk0 ? ly0 : lk1 ? ly1 : r_yclip_max >= 10'd479;
+`else
     wire         fr_new = rw_we && ((rw_a == 9'h017 && rw_d[29:0] != fr_size) || (rw_a == 9'h011 && rw_d[3:2] != fr_depth));
     wire         rl_x = r_xclip_max >= 11'd639, rl_y = r_yclip_max >= 10'd479;
+`endif
     // SCALER_CTL's vertical factor of 2 (Soulcalibur, 50 and 60 Hz interlaced): the program has each field's 240 lines drawn into a buffer of its own
     // (FB_W_SOF1 / FB_W_SOF2) and reads them a line a line, each field from its own address. The half-height render is that picture already: the
     // read-out is the program's own, not the half-step one of a 480-line picture.
@@ -206,7 +229,11 @@ module gpu_top #(
             if (start_render && !rs_tex) dwc <= '0; else if (fb_cw && !dwc[12]) dwc <= dwc + 13'd1;
             if (fr_new || dw_cw) begin rd_rs_x <= 1'b0; rd_rs_y <= 1'b0; rs_seen <= 1'b1; dw <= 1'b1; tv0 <= 1'b0; tv1 <= 1'b0; end
             if (rw_we && rw_a == 9'h017) fr_size <= rw_d[29:0];
+`ifdef GB_RS2
+            if (rw_we && rw_a == 9'h011 && rw_d[0]) fr_depth <= rw_d[3:2];
+`else
             if (rw_we && rw_a == 9'h011) fr_depth <= rw_d[3:2];
+`endif
             if ((!rs_seen && !fr_new) || (start_render && !rs_tex && !dw && !fr_new && !dw_cw)) begin rd_rs_x <= rl_xr; rd_rs_y <= rl_yr; end
         end
     end
@@ -683,7 +710,15 @@ module gpu_top #(
     wire [31:0] wdat = r_fbw_ctrl[2:0] == 3'd5 ? {r_fbw_ctrl[15:8], wo_data[23:0]} : wo_data;
     wire [11:0] wo_x = wbd ? {wb_tx, wo_pix[4:0], 1'b0} : {1'b0, wb_tx, wo_pix[4:0]};
     wire [10:0] wo_y = wbd ? {wb_ty, wo_pix[9:5], 1'b0} : {1'b0, wb_ty, wo_pix[9:5]};
+`ifdef GB_RS2
+    // (GB-427) the clip rectangle is the program's, in pixels of the whole picture: a pixel of a half-size picture stands at twice its place
+    // (the 1280-pixel line of the horizontal scaler keeps its own compare)
+    wire [11:0] wc_x = rs_x && !rs_h && !wbd ? {wo_x[10:0], 1'b0} : wo_x;
+    wire [10:0] wc_y = rs_y && !wbd ? {wo_y[9:0], 1'b0} : wo_y;
+    wire        wc   = wc_x >= 12'(r_xclip_min) && wc_x <= 12'(r_xclip_max) && wc_y >= 11'(r_yclip_min) && wc_y <= 11'(r_yclip_max);
+`else
     wire        wc   = wo_x >= 12'(r_xclip_min) && wo_x <= 12'(r_xclip_max) && wo_y >= 11'(r_yclip_min) && wo_y <= 11'(r_yclip_max);
+`endif
     assign wb_valid = rd_ok;
     assign wb_pix   = wbd ? {wbr_n[11:7], wbr_n[5:1]} : wbr_n[9:0];
     // The queue's RAM is written straight from the pixels: a lane of 9 bits (byte enable and byte) is written with its pixel's bytes, 2 lanes a 16-bit pixel, 4 a 32-bit one;

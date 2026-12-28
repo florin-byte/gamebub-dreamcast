@@ -175,6 +175,14 @@ module dc_sys #(
     logic [1:0]  dm_s_sel;
     logic [20:2] dm_s_addr;
     logic [31:0] dm_s_wdata;
+`ifdef GB_GDSND
+    // GB-430: a GD-DMA to the sound RAM (ECW Hardcore Revolution reads a sound bank from the disc straight to 0x00896000). The beat of 64 bits
+    // goes to the sound block's main-CPU port as two 32-bit words, on the port the G2 DMA uses (a word of either is not interrupted).
+    logic        g1_wr_snd, gs_busy, gs_hi, tp_s_req, tp_s_ack, g1s_rdy;
+    logic [1:0]  tp_s_sel;
+    logic [20:2] tp_s_addr;
+    logic [31:0] tp_s_wdata;
+`endif
     logic [23:3] dm_rd_addr;
     logic        oc_irq_req;
     logic [3:0]  oc_irq_lvl;
@@ -229,7 +237,11 @@ module dc_sys #(
         .dma_wr_req(dm_w_req), .dma_wr_addr(dm_w_addr), .dma_wr_data(dm_w_data), .dma_wr_be(8'hFF), .dma_wr_burst(dm_w_burst), .dma_wr_last(dm_w_last), .dma_wr_ready(dm_w_ready),
         .pv_out(pe_out), .pv_act(pe_act), .pv_eon(pe_on), .le_early(pe_le), .fen_v(pe_fv), .fen_lo0(pe_lo0), .fen_hi0(pe_hi0), .fen_lo1(pe_lo1), .fen_hi1(pe_hi1),
         .ta_quiet(pe_quiet), .ta_pst(pe_pst), .rf_busy(pe_rfb),
+`ifdef GB_GDSND
+        .g2_s_req(tp_s_req), .g2_s_sel(tp_s_sel), .g2_s_addr(tp_s_addr), .g2_s_wdata(tp_s_wdata), .g2_s_ack(tp_s_ack),
+`else
         .g2_s_req(dm_s_req), .g2_s_sel(dm_s_sel), .g2_s_addr(dm_s_addr), .g2_s_wdata(dm_s_wdata), .g2_s_ack(dm_s_ack),
+`endif
         .x_irq_req(oc_irq_req), .x_irq_lvl(oc_irq_lvl), .x_irq_code(oc_irq_code),
         .sb_nrm_in({2'd0, pvr_end, 3'd0, g2_end, g1_irq_dma, 1'b0, mp_irq, 12'd0}),       // bits 19: PVR DMA end, 15: G2 DMA end, 14: GD-DMA end, 12: Maple DMA end
         .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
@@ -527,10 +539,32 @@ module dc_sys #(
     logic        g1_rd_req, g1_wr_req, g1_rd_main;
     logic [23:3] g1_rd_addr, g1_wr_addr;
     logic [63:0] g1_wr_data;
+`ifdef GB_GDSND
+    always_ff @(posedge clk) begin
+        if (!gs_busy && !g1s_rdy && g1_wr_req && g1_wr_snd && !dm_s_req) begin gs_busy <= 1'b1; gs_hi <= 1'b0; end
+        else if (gs_busy && tp_s_ack) begin
+            if (gs_hi) gs_busy <= 1'b0;
+            else gs_hi <= 1'b1;
+        end
+        // (the beat's ready, registered: the sound port's acknowledge into the drive's sequencer was the worst path of build b46; the drive
+        //  holds its request a clock more, so no new beat starts in that clock)
+        g1s_rdy <= gs_busy && gs_hi && tp_s_ack;
+        if (rst) begin gs_busy <= 1'b0; gs_hi <= 1'b0; g1s_rdy <= 1'b0; end
+    end
+    assign tp_s_req   = gs_busy || dm_s_req;
+    assign tp_s_sel   = gs_busy ? 2'd2 : dm_s_sel;
+    assign tp_s_addr  = gs_busy ? {g1_wr_addr[20:3], gs_hi} : dm_s_addr;
+    assign tp_s_wdata = gs_busy ? (gs_hi ? g1_wr_data[63:32] : g1_wr_data[31:0]) : dm_s_wdata;
+    assign dm_s_ack   = tp_s_ack && !gs_busy;
+`endif
     dc_g1 u_g1 (.clk, .rst, .p_sel(pbw_v && pbw_h && pbw_a[15:12] == 4'h7), .p_we(1'b1), .p_rdone(pb_rdone && pbr_h && pbr_a[15:12] == 4'h7), .p_addr(pbw_a[11:2]), .p_raddr(pbr_h && pbr_a[15:12] == 4'h7 ? pbr_a[11:2] : 10'h3FF), .p_be(pb_be), .p_wdata(pb_wdata),
         .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
         .m_rd_req(g1_rd_req), .m_rd_main(g1_rd_main), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
+`ifdef GB_GDSND
+        .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(g1_wr_snd ? g1s_rdy : mwr_ready[2]), .m_wr_snd(g1_wr_snd),
+`else
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(mwr_ready[2]),
+`endif
 `ifdef CDDA
         .cd_tick(g1_cd_tick), .cd_busy(g1_cd_busy), .cd_go(g1_cd_go), .cd_val(g1_cd_val), .cd_odd(g1_cd_odd), .cd_q(g1_cd_q),
 `endif
@@ -572,7 +606,12 @@ module dc_sys #(
         mwr_req[1] = mp_wr_req; mwr_main[1] = !mp_wr_aux; mwr_addr[21 +: 21] = mp_wr_addr; mwr_data[64 +: 64] = mp_wr_data; mwr_be[8 +: 8] = mp_wr_be;
         // 2: the GD-ROM unit: reads of the disc ring (aux), DMA writes to the main RAM
         mrd_req[2] = g1_rd_req; mrd_main[2] = g1_rd_main; mrd_addr[42 +: 21] = g1_rd_addr; mrd_burst[2] = 1'b0;
-        mwr_req[2] = g1_wr_req; mwr_main[2] = 1'b1; mwr_addr[42 +: 21] = g1_wr_addr; mwr_data[128 +: 64] = g1_wr_data; mwr_be[16 +: 8] = 8'hFF;
+`ifdef GB_GDSND
+        mwr_req[2] = g1_wr_req && !g1_wr_snd; mwr_main[2] = 1'b1;
+`else
+        mwr_req[2] = g1_wr_req; mwr_main[2] = 1'b1;
+`endif
+        mwr_addr[42 +: 21] = g1_wr_addr; mwr_data[128 +: 64] = g1_wr_data; mwr_be[16 +: 8] = 8'hFF;
         // 4: the DMA engines (PVR DMA, G2 DMA): bursts of main RAM
         mrd_req[4] = dm_rd_req; mrd_main[4] = 1'b1; mrd_addr[84 +: 21] = dm_rd_addr; mrd_burst[4] = dm_rd_burst;
         // 3: the loader

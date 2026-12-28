@@ -563,7 +563,13 @@ module sh4_fpu #(
   assign res_fpr = op_fma | op_ds | (c_fop == F_FLOAT) | ((st == S_DS) & bg_v);
 
 `ifdef GB_FPD
+`ifdef GB_WSEL
+  // GB-431: each unit's result widened on its own and the state's select last (it was state -> du_res -> s2d's class tests -> the register file's
+  // data: the worst path of build b47, the state register's 169 loads at its head). The same value: du_res is fma_res / ds_res / ms_res by the state.
+  assign wide  = (st == S_DB) ? db_res : (st == S_FMA) ? s2d(fma_res) : (st == S_DS) ? s2d(ds_res) : s2d(ms_res);
+`else
   assign wide  = (st == S_DB) ? db_res : s2d(du_res);
+`endif
 `else
   assign wide  = s2d(du_res);
 `endif

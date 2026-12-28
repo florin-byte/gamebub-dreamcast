@@ -54,6 +54,10 @@ module sh4_decode
     // ======================================================== 0xxx
     4'h0: begin
       case (ir[3:0])
+`ifdef GB_NOP0
+      // GB-430: the word 0x0000 does nothing on the console's CPU (Samba de Amigo jumps with it in the delay slot; an emulator's opcode table names the game)
+      4'h0: if (ir[11:4] == 8'h00) begin d.ill = 1'b0; d.grp = G_MT; d.is_mt = 1'b1; d.aop = M_NOP; end
+`endif
       4'h2: begin  // STC cr,Rn  /  STC Rm_BANK,Rn
         d.ill = 1'b0; d.priv = 1'b1; d.grp = G_CO; d.wr0 = 1'b1; d.wd0 = R(n);
         if (ir[7]) begin

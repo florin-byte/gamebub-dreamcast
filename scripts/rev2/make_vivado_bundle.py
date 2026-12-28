@@ -170,7 +170,7 @@ CORE_SETTINGS["net.gamebub.core.saturnshell.SaturnCore"] = {"defines": ["LIGHT_S
 CORE_SETTINGS["net.gamebub.core.saturnshell.SaturnShellCore"] = CORE_SETTINGS["net.gamebub.core.saturnshell.SaturnCore"]
 # GB-419: the Dreamcast core closes timing at 150 MHz only on the board's real speed grade (-2; the platform's
 # default part is -1) and with the post-route physical optimization of GB-416 (placement Default).
-CORE_SETTINGS["net.gamebub.core.dreamcast.DreamcastCore"] = {"part": "xc7a100tcsg324-2", "post_route_physopt": True, "impl_recipe": "gb423"}
+CORE_SETTINGS["net.gamebub.core.dreamcast.DreamcastCore"] = {"part": "xc7a100tcsg324-2", "post_route_physopt": True, "impl_recipe": "gb431"}
 STRATEGY_FOR_DIRECTIVE = {"Explore": "Performance_Explore"}
 
 

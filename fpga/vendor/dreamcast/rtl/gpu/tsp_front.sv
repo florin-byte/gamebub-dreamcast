@@ -402,7 +402,12 @@ module tsp_front #(
         k = usz - lvl9; t = tri4(k);
         if (!tex9[31]) ti_mip = '0;
         else if (ti_vq) ti_mip = (k == 0) ? 23'd0 : 23'd1 + tri4(k - 1'b1);
+`ifdef GB_MIP4
+        // 4-bit palette: half the 8-bit offset, (3 + T(k)) / 2 (the reference emulator's; Resident Evil Code: Veronica's menu text, 512 x 512 mipmapped sprites)
+        else if (ti_fmt == 3'd5) ti_mip = (23'd3 + t) >> 1;
+`else
         else if (ti_fmt == 3'd5) ti_mip = 23'd3 + ((t + 1'b1) >> 1);
+`endif
         else if (ti_fmt == 3'd6) ti_mip = 23'd3 + t;
         else ti_mip = 23'd6 + {t[21:0], 1'b0};
     end

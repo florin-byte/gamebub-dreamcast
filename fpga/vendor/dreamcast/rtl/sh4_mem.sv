@@ -49,6 +49,9 @@ module sh4_dcache (
   input  logic        e_req,
   input  logic        e_st,
   input  logic [31:0] e_addr,
+`ifdef GB_EAT
+  input  logic [35:0] e_ixt,         // e_addr[13:5], four copies from adders of their own (the tag banks' read address, a pair of banks a copy)
+`endif
   input  logic        e_regpg,       // e_addr[31:8] == FF0000 (formed fast by the core)
   // core, MEM stage: loads
   input  logic        m_mv,          // a genuine load is in MEM
@@ -241,7 +244,11 @@ module sh4_dcache (
       tbh_q <= tws_we & tws_v & {NBK{ex_ix}};  twt_q <= tws_t;
     end
     for (k = 0; k < NBK; k++) begin : g_bank
+`ifdef GB_EAT
+      sh4_sdp #(.AW(9), .DW(16)) tags (.clk, .ra(e_ixt[9 * (k * 4 / NBK) +: 9]), .rq(tq[k]), .we(tws_we[k]), .be(2'b11), .wa(tws_a), .wd({tws_v[k], tws_t}));
+`else
       sh4_sdp #(.AW(9), .DW(16)) tags (.clk, .ra(e_addr[13:5]), .rq(tq[k]), .we(tws_we[k]), .be(2'b11), .wa(tws_a), .wd({tws_v[k], tws_t}));
+`endif
       assign hit_b[k] = tby_q[k] ? (tbh_q[k] && tw_tg) : (tq[k][15] && (tq[k][14:0] == ea_q[28:14]));
     end
 `ifdef VERILATOR
@@ -270,7 +277,19 @@ module sh4_dcache (
     pfh_q  <= tpw_d[15] && (tpw_d[14:0] == pf_a[28:14]);
   end
   logic        pfb_q, pfb_we, pfb_wd; logic [IW-1:0] pfb_wa;
+`ifdef GB_PFBW
+  // GB-431: the bit is written a clock later, from registers (its write enable is the end of tag read -> hit -> first use of a prefetched line, and it was the
+  // RAM's enable: the second worst path of build b45). A read in the clock between does not see the write in the RAM: the written bit stands in for it.
+  logic        pfw_we, pfw_d, pfb_r, pfb_by, pfb_bd; logic [IW-1:0] pfw_a;
+  always_ff @(posedge clk) begin
+    pfw_we <= pfb_we; pfw_a <= pfb_wa; pfw_d <= pfb_wd;
+    pfb_by <= pfw_we && (e_addr[IH:5] == pfw_a); pfb_bd <= pfw_d;
+  end
+  sh4_sdp #(.AW(IW), .DW(1)) pfbits (.clk, .ra(e_addr[IH:5]), .rq(pfb_r), .we(pfw_we), .be(1'b1), .wa(pfw_a), .wd(pfw_d));
+  assign pfb_q = pfb_by ? pfb_bd : pfb_r;
+`else
   sh4_sdp #(.AW(IW), .DW(1)) pfbits (.clk, .ra(e_addr[IH:5]), .rq(pfb_q), .we(pfb_we), .be(1'b1), .wa(pfb_wa), .wd(pfb_wd));
+`endif
 
   logic [31:0] ev_q, od_q;
   logic        dw_en_ev, dw_en_od; logic [IW+1:0] dw_wa; logic [31:0] dw_wd_ev, dw_wd_od; logic [3:0] dw_be_ev, dw_be_od;
@@ -847,6 +866,20 @@ module sh4_icache #(
     rsel = 1'b0;
     if (IWAYS == 2) rsel = (st == S_RESP) ? fill_way : hit_w[1];
   end
+`ifdef GB_ICRV
+  // GB-431: the answer's valid for a hit and for a miss, both from registers alone; the tag compare (block RAM output -> carry chain) picks last.
+  (* keep = "true" *) logic rv_h, rv_m;
+  always_comb begin
+    rv_h = (st == S_IDLE && a_v && a_cacheable) || (st == S_RESP);
+    rv_m = (st == S_RESP);
+`ifdef IC_PF
+    if (st == S_RESP && chk) rv_m = 1'b0;
+`endif
+`ifdef IC_EF
+    if (er == 2'd2) begin rv_h = 1'b1; rv_m = 1'b1; end
+`endif
+  end
+`endif
   always_comb begin
     if_rvalid = 1'b0; if_rdata = data_q[IWAYS == 1 ? 0 : rsel]; if_rtag = a_tag;
     if (st == S_IDLE && a_v && a_cacheable && hit) if_rvalid = 1'b1;
@@ -856,6 +889,9 @@ module sh4_icache #(
 `endif
 `ifdef IC_EF
     if (er == 2'd2) if_rvalid = 1'b1;               // (if_rdata: the data RAM's output, read at the first beat's address)
+`endif
+`ifdef GB_ICRV
+    if_rvalid = hit ? rv_h : rv_m;                  // (GB-431: the same value, the tag compare one LUT from the answer)
 `endif
     fill_w = (st == S_DATA) && a_fill && rd_valid;
     inv_w  = (st == S_INV);

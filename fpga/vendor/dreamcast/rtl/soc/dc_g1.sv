@@ -43,6 +43,9 @@ module dc_g1 (
     output logic [23:3] m_wr_addr,
     output logic [63:0] m_wr_data,
     input  wire logic        m_wr_ready,
+`ifdef GB_GDSND
+    output logic        m_wr_snd,                    // the DMA's destination is the sound RAM (0x00800000-0x00FFFFFF): its beats go to the sound block, not to the main RAM
+`endif
     // the disc service
     input  wire logic        disc_present,
     output logic [23:0]  dbg_da,                // observation: {bits 23:12 of the RAM address the DMA was started at, the beats written (12 bits)} of the last transfer
@@ -642,6 +645,9 @@ module dc_g1 (
     assign dbg_ds = ds_h;
     assign dbg_rs = 160'd0;
     assign dbg_da = {dma_a[23:12], bn};
+`ifdef GB_GDSND
+    assign m_wr_snd = dma_a[28:23] == 6'b000001;
+`endif
     assign dbg_bs = {bs1, bs0};
     // observation: {the last CD_READ's FAD (24), a zero, its count (7)} {CD_READs taken (16), packets taken (16)} {0, the command state (5), status, error,
     // interrupt reason} {the DMA flags, GDLEND} {the last packet's bytes 0..3} {0, the DMA length}
