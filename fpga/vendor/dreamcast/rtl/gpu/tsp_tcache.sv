@@ -338,7 +338,13 @@ module tsp_tcache #(
     logic [31:0] dec_argb [4];
     genvar t;
     generate for (t = 0; t < NL; t++) begin : dec
-        tsp_texdec #(.YUV(YUV)) u_dec (.clk, .fmt(q5 ? (f5 == 3'd5 || f5 == 3'd6 ? 3'd0 : f5) : f5), .pal_fmt,
+        tsp_texdec #(.YUV(YUV)) u_dec (.clk, 
+`ifdef GB_BUMP
+            .fmt(q5 ? (f5 == 3'd5 || f5 == 3'd6 ? 3'd0 : f5) : f5 == 3'd4 ? 3'd2 : f5),    // (a bump map's two angles go through as a 4444 word's nibbles)
+`else
+            .fmt(q5 ? (f5 == 3'd5 || f5 == 3'd6 ? 3'd0 : f5) : f5),
+`endif
+            .pal_fmt,
                                        .t16(t16[t]), .p16(p16[t]), .odd(odd[t]), .pal(pl_q[t]), .argb(dec_argb[t]));
     end endgenerate
     // the quad's texels gathered (the first NS - 1 slots' are kept; a squashed group is issued again before the ones after it)

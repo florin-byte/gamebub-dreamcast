@@ -251,7 +251,7 @@ module isp_tile #(
         end else begin
             if (tri_acc) begin
                 p0_v <= !(in_mv && (in_void || !MODVOL)); cst <= 3'd0;      // MODVOL = 0: the modifier volumes' triangles are dropped
-                p0_mv <= in_mv && MODVOL && !kind;
+                p0_mv <= in_mv && MODVOL && (!kind || (TMV && !kpt));
                 if (!HOLD || !HOLDT) p0_metar[27:0] <= {in_tag, in_cmp, in_zwd};
                 if (!HOLD) begin
                     p0_biasr <= in_bias;
@@ -631,7 +631,18 @@ module isp_tile #(
     logic [63:0] cq0 [L], cq1 [L];              // candidates: {stamp, z, tag}
     logic [L-1:0] s4_dok;                       // inside the triangle and the depth test passed
     logic [L-1:0] s4_gtp, s4_bet, s4_ccv;       // layers: beyond the previous pass's key; before the current candidate
-    logic [2*L+8:0] mq;                         // modifier volumes: {tile stamp, parity, shadow} of the segment
+`ifdef GB_TMV
+    // (GB-425) volumes in the translucent layers too: the faces after a layer's triangles count against the layer's own depth (the pixel's
+    // candidate), and the parity and shadow of a pass are its own: the stamp is the pass's ({set, the set's pass stamp}) instead of the tile's
+    localparam int MS = 10;
+    wire  [MS-1:0] mst = {s, ps[s]};
+    localparam bit TMV = 1'b1;
+`else
+    localparam int MS = 9;
+    wire  [MS-1:0] mst = tc;
+    localparam bit TMV = 1'b0;
+`endif
+    logic [2*L+MS-1:0] mq;                      // modifier volumes: {stamp, parity, shadow} of the segment
     logic [L-1:0] s4_mpar, s4_mres;
     always_ff @(posedge clk) begin
         if (rst) begin s3_v <= 1'b0; s4_v <= 1'b0; s3_cm <= 1'b0; s4_cm <= 1'b0; end
@@ -640,8 +651,8 @@ module isp_tile #(
             s3_a <= s2_a; s3_in <= s2_in; s3_tag <= s2_tag; s3_cmp <= s2_cmp; s3_zwd <= s2_zwd;
             s4_a <= s3_a; s4_tag <= s3_tag; s4_zwd <= s3_zwd;
             s3_mv <= s2_mv; s4_mv <= s3_mv;
-            s4_mpar <= (mq[2*L+8:2*L] == tc) ? mq[2*L-1:L] : '0;
-            s4_mres <= (mq[2*L+8:2*L] == tc) ? mq[L-1:0] : '0;
+            s4_mpar <= (mq[2*L+MS-1:2*L] == mst) ? mq[2*L-1:L] : '0;
+            s4_mres <= (mq[2*L+MS-1:2*L] == mst) ? mq[L-1:0] : '0;
             for (int i = 0; i < L; i++) begin
                 logic [31:0] n; logic [8:0] e;
                 n = s2_z[i] << s2_lz[i][4:0];
@@ -661,6 +672,8 @@ module isp_tile #(
                     ccv = cc[63:55] == ps[s]; cpv = cp[63:55] == ps[~s];
                     kp = kcmp(cp[54:0], {s3_zn[i], s3_tag}, kps); kc = kcmp({s3_zn[i], s3_tag}, cc[54:0], kps);
                     s4_ccv[i] <= ccv;
+                    // (GB_TMV) a volume's face in a layer pass: at or in front of the layer's fragment, where the pixel has one
+                    if (TMV && kind && s3_mv) s4_dok[i] <= s3_in[i] && ccv && !klt(55'(s3_zn[i]), 55'(cc[54:24]));
                     s4_gtp[i] <= first || (cpv && (kpt ? kp == 2'b00 : kp[0]));
                     s4_bet[i] <= !ccv || (kpt ? kc == 2'b00 : kc[0]);
                     // the depth to write: the fragment's, or the candidate's of a pixel that passed the alpha test
@@ -673,7 +686,7 @@ module isp_tile #(
     // ---- S4: the buffers are written at the end of this cycle
     logic [L-1:0] we_d, we_t, we_c;
     wire we_mv = s4_v && s4_mv && (|s4_dok);    // a volume's face: the parity of the pixels it counts for flips
-    wire [2*L+8:0] wd_mv = {tc, s4_mpar ^ s4_dok, s4_mres};
+    wire [2*L+MS-1:0] wd_mv = {mst, s4_mpar ^ s4_dok, s4_mres};
     logic [39:0] wd_d [L];
     logic [63:0] wd_t [L];
     logic [63:0] wd_c [L];
@@ -691,9 +704,9 @@ module isp_tile #(
                 we_t[i] = 1'b0;
             end else if (kind) begin
                 we_d[i] = 1'b0;
-                we_c[i] = s4_v && cok && s4_bet[i];
-                we_t[i] = s4_v && cok && s4_bet[i];
-                if (s4_v && cok && (!s4_bet[i] || s4_ccv[i])) more_c = 1'b1;
+                we_c[i] = s4_v && cok && s4_bet[i] && !s4_mv;
+                we_t[i] = s4_v && cok && s4_bet[i] && !s4_mv;
+                if (s4_v && cok && (!s4_bet[i] || s4_ccv[i]) && !s4_mv) more_c = 1'b1;
             end else begin
                 we_d[i] = s4_v && s4_dok[i] && !s4_zwd && !s4_mv;
                 we_c[i] = 1'b0;
@@ -715,7 +728,7 @@ module isp_tile #(
     //      back with the parity folded into the shadow bits; the shadow bits go to the set's shadow buffer as well
     logic cmb_excl, cmb_run, mv_dirty, cb_v1, cb_v2;
     logic [AW-1:0] cb_cnt, cb_a1, cb_a2;
-    wire  cb_fresh = mq[2*L+8:2*L] == tc;
+    wire  cb_fresh = mq[2*L+MS-1:2*L] == mst;
     wire  cb_we    = cb_v2 && cb_fresh && (|mq[2*L-1:L]);
     wire [L-1:0] cb_res = cmb_excl ? (mq[L-1:0] & ~mq[2*L-1:L]) : (mq[L-1:0] | mq[2*L-1:L]);
     always_ff @(posedge clk) begin
@@ -725,7 +738,11 @@ module isp_tile #(
             cb_v1 <= cmb_run; cb_a1 <= cb_cnt; cb_v2 <= cb_v1; cb_a2 <= cb_a1;
             if (we_mv) mv_dirty <= 1'b1;
             if (acc && in_op == OP_PASS) mv_dirty <= 1'b0;
-            if (tri_acc && in_mv && !kind && in_cmp[1:0] != 2'd0) begin cmb_pend <= 1'b1; cmb_excl <= in_cmp[1]; end
+`ifdef GB_VI7
+            if (tri_acc && in_mv && (!kind || (TMV && !kpt)) && (in_cmp == 3'd1 || in_cmp == 3'd2)) begin cmb_pend <= 1'b1; cmb_excl <= in_cmp[1]; end
+`else
+            if (tri_acc && in_mv && (!kind || (TMV && !kpt)) && in_cmp[1:0] != 2'd0) begin cmb_pend <= 1'b1; cmb_excl <= in_cmp[1]; end
+`endif
             if (cmb_run) begin
                 cb_cnt <= cb_cnt + 1'b1;
                 if (cb_cnt == AW'(D - 1)) cmb_run <= 1'b0;
@@ -738,9 +755,9 @@ module isp_tile #(
     end
     logic [L+8:0] sq0, sq1, sq0_r, sq1_r;       // shadow buffers: {pass stamp, shadow} of the segment
     generate if (MODVOL) begin : g_mv
-        gpu_sdpram #(.W(2*L+9), .D(D), .OREG(1'b1)) u_par (.clk, .we(sweeping ? sw_depth : cb_v2 ? cb_we : we_mv),
+        gpu_sdpram #(.W(2*L+MS), .D(D), .OREG(1'b1)) u_par (.clk, .we(sweeping ? (sw_depth || TMV) : cb_v2 ? cb_we : we_mv),
             .wa(sweeping ? sw_cnt : cb_v2 ? cb_a2 : s4_a),
-            .wd(sweeping ? (2*L+9)'(0) : cb_v2 ? {tc, L'(0), cb_res} : wd_mv),
+            .wd(sweeping ? (2*L+MS)'(0) : cb_v2 ? {mst, L'(0), cb_res} : wd_mv),
             .ra(cmb_run ? cb_cnt : s1_a), .q(mq));
         gpu_sdpram #(.W(L+9), .D(D)) u_shd0 (.clk, .we(sweeping ? sw_set[0] : (cb_we && !s)), .wa(sweeping ? sw_cnt : cb_a2),
             .wd(sweeping ? (L+9)'(0) : {ps[0], cb_res}), .ra(tsp_addr), .q(sq0));

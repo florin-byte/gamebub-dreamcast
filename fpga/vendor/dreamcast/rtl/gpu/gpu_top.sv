@@ -143,6 +143,10 @@ module gpu_top #(
 `endif
     logic        r_wfield2;
     logic        r_vs2;                         // SCALER_CTL's vertical factor is 2 or more
+    // (GB-425, GB_HSCALE) SCALER_CTL's horizontal scaling (bit 16: Grandia II, Ready 2 Rumble Boxing, WWF Attitude, ECW Hardcore Revolution, Wacky
+    // Races): the program draws 1280 pixels across (40 tile columns) and has the scaler write every pair as one pixel of a 640-pixel line. The TA's
+    // halved vertices are that 640-pixel line already: the walker takes 20 tile columns instead of 10 and the read-out is the program's own.
+    logic        r_hs, rs_h;
     logic [4:0]  r_txctl;
     logic [1:0]  r_palctl;
     logic [22:0] r_region;
@@ -176,6 +180,7 @@ module gpu_top #(
     // (FB_W_SOF1 / FB_W_SOF2) and reads them a line a line, each field from its own address. The half-height render is that picture already: the
     // read-out is the program's own, not the half-step one of a 480-line picture.
     wire         rl_yr = rl_y && !r_vs2;
+    wire         rl_xr = rl_x && !r_hs;
     wire         rs_tex = r_wfield2 ? r_fbw_sof2[24] : r_fbw_sof[24];    // the render is into a texture (sof_tex below)
     // (GB-423) the same program draws a field's picture into the buffer of the field that is on when it draws, FB_R_SOF1's or FB_R_SOF2's. At less than
     // a picture a field the other buffer keeps an older picture, for as long as the pictures come an even number of fields apart (seconds: the picture
@@ -190,19 +195,19 @@ module gpu_top #(
         if (rst) begin fr_sof2 <= '0; lr_tex <= 1'b0; lr_v <= 1'b0; lr_2 <= 1'b0; end
     end
     always_ff @(posedge clk) begin
-        if (rst) begin rs_x <= 1'b0; rs_y <= 1'b0; ta_rs_x <= 1'b0; ta_rs_y <= 1'b0; rd_rs_x <= 1'b0; rd_rs_y <= 1'b0; rs_seen <= 1'b0; fr_size <= '0; fr_depth <= '0; dw <= 1'b0; tv0 <= 1'b0; tv1 <= 1'b0; fr_sof <= '0; dwc <= '0; end
+        if (rst) begin rs_x <= 1'b0; rs_y <= 1'b0; rs_h <= 1'b0; ta_rs_x <= 1'b0; ta_rs_y <= 1'b0; rd_rs_x <= 1'b0; rd_rs_y <= 1'b0; rs_seen <= 1'b0; fr_size <= '0; fr_depth <= '0; dw <= 1'b0; tv0 <= 1'b0; tv1 <= 1'b0; fr_sof <= '0; dwc <= '0; end
         else begin
             if (ta_list_init) begin ta_rs_x <= r_ta_clip_x >= 6'd19; ta_rs_y <= r_ta_clip_y >= 4'd14; end
-            if (start_render) begin rs_x <= rl_x; rs_y <= rl_y; rs_seen <= 1'b1; end
+            if (start_render) begin rs_x <= rl_x; rs_y <= rl_y; rs_h <= r_hs; rs_seen <= 1'b1; end
             if (rw_we && rw_a == 9'h014) fr_sof <= rw_d[22:0];
             if (start_render && !rs_tex && rs_sof != t0) begin t1 <= t0; tv1 <= tv0; tx1 <= tx0; ty1 <= ty0; end
-            if (start_render && !rs_tex) begin t0 <= rs_sof; tv0 <= 1'b1; tx0 <= rl_x; ty0 <= rl_yr; end
+            if (start_render && !rs_tex) begin t0 <= rs_sof; tv0 <= 1'b1; tx0 <= rl_xr; ty0 <= rl_yr; end
             if (dw && (dw_m0 || dw_m1)) begin dw <= 1'b0; rd_rs_x <= dw_m0 ? tx0 : tx1; rd_rs_y <= dw_m0 ? ty0 : ty1; end
             if (start_render && !rs_tex) dwc <= '0; else if (fb_cw && !dwc[12]) dwc <= dwc + 13'd1;
             if (fr_new || dw_cw) begin rd_rs_x <= 1'b0; rd_rs_y <= 1'b0; rs_seen <= 1'b1; dw <= 1'b1; tv0 <= 1'b0; tv1 <= 1'b0; end
             if (rw_we && rw_a == 9'h017) fr_size <= rw_d[29:0];
             if (rw_we && rw_a == 9'h011) fr_depth <= rw_d[3:2];
-            if ((!rs_seen && !fr_new) || (start_render && !rs_tex && !dw && !fr_new && !dw_cw)) begin rd_rs_x <= rl_x; rd_rs_y <= rl_yr; end
+            if ((!rs_seen && !fr_new) || (start_render && !rs_tex && !dw && !fr_new && !dw_cw)) begin rd_rs_x <= rl_xr; rd_rs_y <= rl_yr; end
         end
     end
 `endif
@@ -238,7 +243,7 @@ module gpu_top #(
             r_fbw_ctrl <= '0; r_fbw_mod <= '0; r_fbw_sof <= '0; r_bg_z <= '0; r_bg_cfg <= '0; r_param_base <= '0; r_fog_col <= '0; r_pt_ref <= '0;
             r_fog_colv <= '0; fog_m <= '0; fog_e <= '0; r_shad <= '0;
             r_border <= '0; r_txctl <= '0;
-            r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0; r_vs2 <= 1'b0;
+            r_fbw_sof2 <= '0; r_xclip_min <= '0; r_xclip_max <= '0; r_yclip_min <= '0; r_yclip_max <= '0; r_wfield2 <= 1'b0; r_vs2 <= 1'b0; r_hs <= 1'b0;
             r_palctl <= '0; r_region <= '0; r_rtype2 <= 1'b0; r_presort <= 1'b0;
             r_ta_ol_base <= '0; r_ta_isp_base <= '0; r_ta_ol_limit <= '0; r_ta_isp_limit <= '0; r_ta_opb_init <= '0;
             r_ta_clip_x <= '0; r_ta_clip_y <= '0; r_ta_alloc <= '0; r_ta_down <= 1'b0;
@@ -263,7 +268,11 @@ module gpu_top #(
             9'h019: r_fbw_sof2 <= rw_d[24:0];  // 0x064 FB_W_SOF2
             9'h01A: begin r_xclip_min <= rw_d[10:0]; r_xclip_max <= rw_d[26:16]; end      // 0x068 FB_X_CLIP
             9'h01B: begin r_yclip_min <= rw_d[9:0];  r_yclip_max <= rw_d[25:16]; end      // 0x06C FB_Y_CLIP
-            9'h03D: begin r_wfield2  <= rw_d[17] && rw_d[18]; r_vs2 <= |rw_d[15:11]; end   // 0x0F4 SCALER_CTL: interlace and field select
+            9'h03D: begin r_wfield2  <= rw_d[17] && rw_d[18]; r_vs2 <= |rw_d[15:11];
+`ifdef GB_HSCALE
+                             r_hs <= rw_d[16];
+`endif
+                    end   // 0x0F4 SCALER_CTL: interlace and field select
             9'h00B: r_region   <= rw_d[22:0];  // 0x02C REGION_BASE
             9'h01D: r_shad     <= rw_d[8:0];   // 0x074 FPU_SHAD_SCALE
             9'h01F: r_rtype2   <= rw_d[21];    // 0x07C FPU_PARAM_CFG: region array type 2
@@ -355,7 +364,7 @@ module gpu_top #(
     logic [4:0]  gd_st;
     wire  [31:0] bg_col = (INTERIM && !w_seen) ? {8'hFF, r_bg_cfg[23:0]} : w_bg_col;
     wire  [6:0]  bg_bl  = (INTERIM && !w_seen) ? 7'b1_001_000 : w_bg_bl;
-    gpu_olw #(.MODVOL(MODVOL)) u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .rs_x, .rs_y, .type2(r_rtype2), .presort(r_presort), .busy(w_busy),
+    gpu_olw #(.MODVOL(MODVOL)) u_olw (.clk, .rst, .start(start_render), .region_base(r_region), .rs_x, .rs_y, .rs_h, .type2(r_rtype2), .presort(r_presort), .busy(w_busy),
         .param_base(r_param_base), .bg_tag(r_bg_cfg), .bg_col(w_bg_col), .bg_bl(w_bg_bl),
         .vm_req(w_vm_req), .vm_addr(w_vm_addr), .vm_burst(w_vm_burst), .vm_ready(w_vm_ready), .vm_valid(w_vm_valid),
         .vm_data(vm_rd_data), .vm_last(vm_rd_last),
@@ -538,7 +547,11 @@ module gpu_top #(
     // =====================================================================================================
     // TSP: front end (parameters, interpolation, texels) and back end (shading, blending, colour buffers)
     // =====================================================================================================
-    logic        f_valid, f_buf, f_tex, f_ita, f_ua, f_offs, f_fog, f_fogv;
+    logic        f_valid, f_buf, f_tex, f_ita, f_ua, f_offs, f_fog, f_fogv, f_ss, f_ds, f_fog3;
+    logic [2:0]  f_tk;
+    logic        f_bump;
+    logic        cbuf_q;                        // cbuf a clock ago: a change is the start of a new tile's colours (tsp_shade tile_new)
+    always_ff @(posedge clk) cbuf_q <= cbuf;
     logic [9:0]  f_pix;
     logic [31:0] f_t [4];
     logic [7:0]  f_fu, f_fv, f_fogf;
@@ -603,7 +616,7 @@ module gpu_top #(
         .vm_valid(f_vm_valid), .vm_data(vm_rd_data), .vm_last(vm_rd_last),
         .out_valid(f_valid), .out_buf(f_buf), .out_pix(f_pix), .out_t(f_t), .out_fu(f_fu), .out_fv(f_fv),
         .out_base(f_base), .out_off(f_off), .out_fogf(f_fogf), .out_tex(f_tex), .out_inst(f_inst), .out_ita(f_ita),
-        .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_fogv(f_fogv), .out_sf(f_sf), .out_df(f_df), .out_shd(f_shd), .idle(fe_idle));
+        .out_ua(f_ua), .out_offs(f_offs), .out_fog(f_fog), .out_fogv(f_fogv), .out_sf(f_sf), .out_df(f_df), .out_shd(f_shd), .out_ss(f_ss), .out_ds(f_ds), .out_fog3(f_fog3), .out_tk(f_tk), .out_bump(f_bump), .idle(fe_idle));
     assign tsp_zw = tsp_z;
     logic        wb_valid, wo_valid;
     logic [9:0]  wb_pix, wo_pix;
@@ -615,7 +628,7 @@ module gpu_top #(
         .in_t00(f_t[0]), .in_t10(f_t[1]), .in_t01(f_t[2]), .in_t11(f_t[3]), .in_fu(f_fu), .in_fv(f_fv),
         .in_base(f_base), .in_off(f_off), .in_fogf(f_fogf), .in_tex(f_tex), .in_inst(f_inst),
         .in_ita(f_ita), .in_ua(f_ua), .in_offs(f_offs), .in_fog(f_fog), .in_fogv(f_fogv), .in_sf(f_sf), .in_df(f_df), .in_at(sh_v && sh_pt),
-        .in_shd(f_shd), .shad_f({1'b0, r_shad[7:0]} + 9'(r_shad[7])),
+        .in_shd(f_shd), .in_ss(f_ss), .in_ds(f_ds), .in_fog3(f_fog3), .in_tk(f_tk), .in_bump(f_bump), .tile_new(cbuf != cbuf_q), .tile_buf(cbuf), .shad_f({1'b0, r_shad[7:0]} + 9'(r_shad[7])),
         .fog_col(r_fog_col[23:0]), .fog_col_vert(r_fog_colv), .at_ref(r_pt_ref[7:0]),
         .wb_valid, .wb_buf(wbr_buf), .wb_pix, .wb_mode(r_fbw_ctrl[2:0] == 3'd4 ? 3'd5 : r_fbw_ctrl[2:0]),
         .wb_dither(r_fbw_ctrl[3]), .wb_athr(r_fbw_ctrl[23:16]), .wb_k(r_fbw_ctrl[15]), .wo_valid, .wo_pix, .wo_data,

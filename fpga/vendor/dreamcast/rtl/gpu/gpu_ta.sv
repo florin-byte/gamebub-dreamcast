@@ -1325,7 +1325,12 @@ module gpu_ta import gpu_ta_pkg::*; #(
     logic        v_any, bin_last, bin_void, ent_void;
     logic [5:0]  vx0, vx1, ix0, ix1;
     logic [3:0]  vy0, vy1, iy0, iy1;
+`ifdef GB_VI7
+    // (GB-425) only the instructions 1 and 2 end a volume (the 2K sports games send every triangle with 7; an emulator takes those as faces)
+    wire         mv_last = mv_list && (i_cmp == 3'd1 || i_cmp == 3'd2);
+`else
     wire         mv_last = mv_list && i_cmp[1:0] != 2'd0;
+`endif
     wire  [5:0]  wx0 = (v_any && vx0 < bx0[5:0]) ? vx0 : bx0[5:0], wx1 = (v_any && vx1 > bx1[5:0]) ? vx1 : bx1[5:0];
     wire  [3:0]  wy0 = (v_any && vy0 < by0[3:0]) ? vy0 : by0[3:0], wy1 = (v_any && vy1 > by1[3:0]) ? vy1 : by1[3:0];
     logic [9:0]  t_wa;                          // the tile of the write: t_we is a clock late, by then binning may be at the next tile

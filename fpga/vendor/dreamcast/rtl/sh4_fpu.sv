@@ -153,7 +153,7 @@ module sh4_fpu #(
   end endgenerate
 
   // ------------------------------------------------------------ sequencing state
-  typedef enum logic [3:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA, S_TRG, S_TW0, S_TW1} st_t;
+  typedef enum logic [3:0] {S_IDLE, S_CVT, S_FMA, S_DS, S_MS, S_WR2, S_VEC, S_CVA, S_TRG, S_TW0, S_TW1, S_DB} st_t;
   st_t st, st_n;
   logic [4:0]  c_fop, c_fn; logic [1:0] c_fvn, c_fvm; logic [31:0] c_pc;     // the micro-op (captured in E)
   logic        v_trv; logic [1:0] v_fvn, v_fvm;                                       // the FIPR / FTRV that is running (captured in E: a load or FLDI behind it passes through E meanwhile and overwrites c_*)
@@ -161,6 +161,9 @@ module sh4_fpu #(
   initial dbg_dbl = 16'd0;            // (no reset: the log reads it at the core's exit)
 `endif
   logic        c_pr; logic [5:0] c_cf;                                         // PR at the start; conversion flags
+`ifdef GB_FPD
+  logic [31:0] lo32;                                                           // (GB_FPD: the whole low word)
+`endif
   logic [2:0]  lo3;                                                            // low word of a widened result: {f[2:0], 29'd0}
   logic        go_r, kill_r, start;                                           // start: an exclusive operation starts (the others: start_p, start_q)
   logic        c_imm, c_mac, c_ftrc, c_fl; logic [1:0] c_fmaop; logic [31:0] imm_wd;   // decoded in E (registered selects)
@@ -241,6 +244,13 @@ module sh4_fpu #(
 
   // ------------------------------------------------------------ operation classes
   logic op_fma, op_ds, op_ms, op_cmp, op_vec, op_trv, dbl, op_fmu;             // op_fmu: runs on the FMA unit
+`ifdef GB_FPD
+  // GB_FPD: FADD FSUB FMUL FDIV FLOAT FTRC with PR = 1 are computed in double precision by a unit of their own (sh4_fpu_dbl, state S_DB), not converted
+  // to single and widened back. FSQRT on doubles stays the converted one.
+  wire dbx = pr && (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_DIV || c_fop == F_FLOAT || c_fop == F_FTRC);
+`else
+  wire dbx = 1'b0;
+`endif
   always_comb begin
     op_fma = (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_MAC);
     op_ds  = (c_fop == F_DIV || c_fop == F_SQRT || c_fop == F_SRRA);
@@ -262,11 +272,11 @@ module sh4_fpu #(
     op_trv = (c_fop == F_TRV);
     op_vec = (c_fop == F_IPR) || op_trv;
     dbl    = pr && (c_fop == F_ADD || c_fop == F_SUB || c_fop == F_MUL || c_fop == F_DIV || c_fop == F_SQRT ||
-                    c_fop == F_FTRC || c_fop == F_CNVDS);                       // operands converted first
+                    c_fop == F_FTRC || c_fop == F_CNVDS) && !dbx;                // operands converted first
   end
   assign start_c = go_r & ~kill_r & c_p & op_cmp;
   logic lau;                                                                    // start a scalar unit from qr
-  assign lau = (start & ~dbl) | (st == S_CVT);
+  assign lau = (start & ~dbl & ~dbx) | (st == S_CVT);
 
   // ------------------------------------------------------------ operand conversion (PR = 1)
   // the conversion in two halves: classification at the start (into cpa / cpb), rounding and packing in S_CVA (into qr)
@@ -328,6 +338,13 @@ module sh4_fpu #(
   sh4_fpu_divsqrt dsq (.clk, .rst, .in_v((lau & op_ds) | rs1_q), .in_sqrt((c_fop == F_SQRT) | ((c_fop == F_SRRA) & ~rs2)),
                        .in_a(rs1_q ? 32'h3F800000 : qr[0]), .in_b(rs1_q ? ds_res : qr[1]), .in_rm(rm[0]), .in_dn(dn),
                        .busy(), .out_v(ds_ov), .out_res(ds_res), .out_flags(ds_fl));
+`ifdef GB_FPD
+  logic        db_ov; logic [63:0] db_res; logic [31:0] db_i; logic [5:0] db_fl;
+  sh4_fpu_dbl dbu (.clk, .rst, .in_v(start & dbx),
+                   .in_op(c_fop == F_ADD ? 3'd0 : c_fop == F_SUB ? 3'd1 : c_fop == F_MUL ? 3'd2 : c_fop == F_DIV ? 3'd3 : c_fop == F_FLOAT ? 3'd4 : 3'd5),
+                   .in_a({qr[0], qr[1]}), .in_b({qr[2], qr[3]}), .in_i(fpul), .in_rm(rm[0]), .in_dn(dn),
+                   .out_v(db_ov), .out_res(db_res), .out_i(db_i), .out_flags(db_fl));
+`endif
   logic        ms_ov; logic [31:0] ms_res; logic [5:0] ms_fl;
 `ifdef FPUSHARE_FTRC
   assign ms_ov = 1'b0;  assign ms_res = 32'd0;  assign ms_fl = 6'd0;           // (no FLOAT / FTRC unit: both on the FMA unit)
@@ -522,6 +539,9 @@ module sh4_fpu #(
       S_FMA:   begin du_v = fma_ov; du_res = fma_res; du_fl = fma_fl | c_cf; end
       S_DS:    if (bg_v) begin du_v = (ds_ov | ds_hold) & ~bg_col; du_res = ds_res; du_fl = ds_fl; end
                else begin du_v = ds_ov & ~((c_fop == F_SRRA) & ~rs2); du_res = ds_res;  du_fl = ds_fl | c_cf; end
+`ifdef GB_FPD
+      S_DB:    begin du_v = db_ov; du_res = db_res[63:32];            /* (FTRC: the integer) */ du_fl = db_fl; end
+`endif
       default: begin du_v = (st == S_MS) & ms_ov; du_res = ms_res; du_fl = ms_fl | c_cf; end
     endcase
     du_ex = du_fl[FE] | (|(du_fl[4:0] & enable));
@@ -542,7 +562,11 @@ module sh4_fpu #(
   logic res_fpr;                                                                // the result goes to FRn / DRn
   assign res_fpr = op_fma | op_ds | (c_fop == F_FLOAT) | ((st == S_DS) & bg_v);
 
+`ifdef GB_FPD
+  assign wide  = (st == S_DB) ? db_res : s2d(du_res);
+`else
   assign wide  = s2d(du_res);
+`endif
   assign wfpul = s2d(fpul);
 
   // ------------------------------------------------------------ overlap: scoreboard, write calendar, quick operations, pipelined results
@@ -1170,7 +1194,11 @@ module sh4_fpu #(
     else if (p_dv) begin wi = p_di; wd = dt_res; end
     else case (st)
       S_IDLE:  begin wi = phys({c_fn[4:1], c_fn[0] & (c_fop != F_CNVSD)}, fr); wd = imm_wd; end
+`ifdef GB_FPD
+      S_WR2:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = lo32; end
+`else
       S_WR2:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = {lo3, 29'd0}; end
+`endif
       S_TW0:   begin wi = phys({c_fn[4:1], 1'b0}, fr); wd = tr_sin; end
       S_TW1:   begin wi = phys({c_fn[4:1], 1'b1}, fr); wd = tr_cos; end
       S_VEC:   begin wi = phys({1'b0, v_fvn, v_trv ? vrow(vgot[1:0]) : 2'd3}, fr); wd = vres; end
@@ -1184,7 +1212,8 @@ module sh4_fpu #(
     st_n = st;
     case (st)
       S_IDLE: if (start) begin
-        if (c_fop == F_CNVSD)           st_n = S_WR2;
+        if (dbx)                        st_n = S_DB;
+        else if (c_fop == F_CNVSD)      st_n = S_WR2;
         else if (dbl)                   st_n = S_CVA;
         else if (op_fmu)                st_n = S_FMA;
         else if (op_ds)                 st_n = S_DS;
@@ -1194,7 +1223,7 @@ module sh4_fpu #(
       end
       S_CVA: st_n = S_CVT;
       S_CVT: st_n = op_fmu ? S_FMA : op_ds ? S_DS : op_ms ? S_MS : S_IDLE;
-      S_FMA, S_DS, S_MS: if (du_v) st_n = (!du_ex && c_pr && res_fpr) ? S_WR2 : S_IDLE;
+      S_FMA, S_DS, S_MS, S_DB: if (du_v) st_n = (!du_ex && c_pr && res_fpr) ? S_WR2 : S_IDLE;
       S_WR2: st_n = S_IDLE;
       S_TRG: if (tr_done) st_n = S_TW0;
       S_TW0: st_n = S_TW1;
@@ -1302,7 +1331,11 @@ module sh4_fpu #(
         c_pr <= pr; c_cf <= 6'd0;
         vgot <= 3'd0; facc <= 6'd0; wr_on <= ~(ser_q | c_sr);
         case (c_fop)
+`ifdef GB_FPD
+          F_CNVSD: begin lo3 <= wfpul[31:29]; lo32 <= wfpul[31:0]; end
+`else
           F_CNVSD: lo3 <= wfpul[31:29];
+`endif
           default: ;
         endcase
       end
@@ -1318,6 +1351,9 @@ module sh4_fpu #(
         else begin
           if (op_cmp & ~c_p & ~bg_wr) begin t_we_x <= 1'b1; t_val_x <= cmp_tr; end
           lo3 <= wide[31:29];
+`ifdef GB_FPD
+          lo32 <= wide[31:0];
+`endif
         end
       end
       // ---- inner products: reads, then the results (FTRV with exceptions possible: a first pass without writes)

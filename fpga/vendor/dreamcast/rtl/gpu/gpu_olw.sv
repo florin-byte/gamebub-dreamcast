@@ -41,6 +41,7 @@ module gpu_olw #(
     input  logic [22:0] region_base,            // byte address
     input  logic        rs_x,                   // (the 240p build, gpu_top): the picture is drawn at half its width / height: a region entry of a tile beyond
     input  logic        rs_y,                   // column 9 / row 7 is passed over (no commands, no write-back), unless it is the last
+    input  logic        rs_h,                   // (GB_HSCALE, with rs_x) the scaler halves a 1280-pixel line: 20 columns are taken, not 10
     input  logic        type2,
     input  logic        presort,                // ISP_FEED_CFG bit 0: the translucent lists are pre-sorted (type 1)
     input  logic [22:20] param_base,            // PARAM_BASE (the megabyte: its low 20 bits are not kept)
@@ -124,7 +125,7 @@ module gpu_olw #(
     wire  [31:0] b_w  = lp[2] ? vm_data[63:32] : vm_data[31:0];
     // the region entry's words, relative to the 8-byte-aligned start
     wire  [2:0]  ro = {2'b0, rp[2]};
-    wire  [31:0] ctrl = rw[ro], p_opq = rw[ro + 3'd1], p_omv = rw[ro + 3'd2], p_trn = rw[ro + 3'd3];
+    wire  [31:0] ctrl = rw[ro], p_opq = rw[ro + 3'd1], p_omv = rw[ro + 3'd2], p_trn = rw[ro + 3'd3], p_tmv = rw[ro + 3'd4];
     wire         no_trn = p_trn[31];
     wire         no_pt  = !type2 || rw[ro + 3'd5][31];                     // the punch-through list (type 2's sixth word)
     wire  [22:0] rp_nx  = rp + (type2 ? 23'd24 : 23'd20);
@@ -201,7 +202,7 @@ module gpu_olw #(
                     rb <= rb + 1'b1;
                     st <= (rb == 2'd3) ? W_TILE : W_RREQ;
                 end
-                W_TILE: if (((rs_x && ctrl[7:2] >= 6'd10) || (rs_y && ctrl[12:8] >= 5'd8)) && !ctrl[31]) begin rp <= rp_nx; rb <= '0; st <= W_RREQ; end
+                W_TILE: if (((rs_x && ctrl[7:2] >= (rs_h ? 6'd20 : 6'd10)) || (rs_y && ctrl[12:8] >= 5'd8)) && !ctrl[31]) begin rp <= rp_nx; rb <= '0; st <= W_RREQ; end
                 else if (!cmd_v) begin
                     cmd_v <= 1'b1; cmd_op <= 2'd0; cmd_tx <= ctrl[7:2]; cmd_ty <= ctrl[12:8]; last_t <= ctrl[31];
                     cmd_kp <= ctrl[30]; cmd_nf <= ctrl[28] && !ctrl[31];
@@ -236,6 +237,10 @@ module gpu_olw #(
                     else if (e[31:30] == 2'b00) begin if (!cmd_v && p0_idle) begin blk <= e[15:0]; bc <= '0; ct_ra <= cset_of(e[15:0]); st <= RCACHE ? W_LK : W_TREQ; end end     // (the buffer is free before the request goes out and its beats are written)
                     else if (e[31:30] == 2'b10) begin lp <= e[22:2]; st <= W_LREQ; end
                     else if (MODVOL && ph == 2'd0 && !mvl && !p_omv[31] && !cmd_kp) begin mvl <= 1'b1; lp <= p_omv[22:2]; st <= W_LREQ; end
+`ifdef GB_TMV
+                    // (GB-425) the translucent modifier-volume list, after every layer's triangles: the ISP tests its faces against the layer's depth
+                    else if (MODVOL && ph == 2'd2 && !mvl && !p_tmv[31]) begin mvl <= 1'b1; lp <= p_tmv[22:2]; st <= W_LREQ; end
+`endif
                     else st <= W_END;
                 end
                 // the record cache: the tags are read (a clock to the RAM), then a hit replays the four beats, a miss reads the record and fills a way

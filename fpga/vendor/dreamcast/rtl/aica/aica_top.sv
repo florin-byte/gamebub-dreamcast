@@ -127,10 +127,27 @@ module aica_top #(
         aica_dsp u_dsp (.clk, .rst, .tick, .dsp_we, .be(r_be), .addr(r_addr), .wdata(w16), .rbl, .rbp, .mix_we, .mix_sel,
                         .mix_val, .mem_req(dsp_req), .mem_we(dsp_mwe), .mem_addr(dsp_addr), .mem_wdata(dsp_wdata),
                         .mem_ack(dsp_ack), .mem_rdata(ram_rdata), .ef_addr, .ef_data, .run);
+`ifdef CDDA
+        // With the effects DSP the CD goes through aica_mix. The drive's sample (cd_go: the beat cd_q holds two stereo samples, cd_odd picks the second; the first
+        // 16 bits of a sample are the left channel, as aica_cdmix takes them; without cd_val: silence) is kept until the next sample clock and handed to the mixer
+        // there, so that the mixer never sees one side of a new sample with the other side of the old one.
+        logic [15:0] cdp_l, cdp_r, cdm_l, cdm_r;
+        always_ff @(posedge clk) begin
+            if (rst) begin cdp_l <= '0; cdp_r <= '0; cdm_l <= '0; cdm_r <= '0; end
+            else begin
+                if (cd_go) begin
+                    cdp_l <= cd_val ? cd_q[{cd_odd, 5'd0} +: 16] : 16'd0;
+                    cdp_r <= cd_val ? cd_q[{cd_odd, 5'd16} +: 16] : 16'd0;
+                end
+                if (tick) begin cdm_l <= cdp_l; cdm_r <= cdp_r; end
+            end
+        end
+        aica_mix u_mix (.clk, .rst, .run, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .ef_addr, .ef_data,
+                        .cd_l(cdm_l), .cd_r(cdm_r), .fx_l, .fx_r);
+        assign cd_busy = 1'b0;
+`else
         aica_mix u_mix (.clk, .rst, .run, .fx_we, .be(r_be), .addr(r_addr[6:2]), .wdata(w16), .mono, .ef_addr, .ef_data,
                         .cd_l, .cd_r, .fx_l, .fx_r);
-`ifdef CDDA
-        assign cd_busy = 1'b0;                  // (with the effects DSP the CD goes through aica_mix, from cd_l / cd_r)
 `endif
     end else begin : g_nofx
         assign dsp_req = 1'b0;

@@ -97,13 +97,17 @@ module tsp_front #(
     output logic        out_fogv,               // the fog is vertex fog (FOG_COL_VERT), else the table's (FOG_COL_RAM)
     output logic [2:0]  out_sf, out_df,
     output logic        out_shd,                // in a volume, and the polygon takes the shadow
+    output logic        out_ss, out_ds,         // the TSP word's SRC / DST select (bits 25, 24): the secondary accumulation buffer (tsp_shade, GB_ACC2)
+    output logic        out_fog3,               // fog mode 3: out_fog is 0, out_fogf is the table's value (tsp_shade, GB_FOG3)
+    output logic        out_bump,               // GB_BUMP: the texture is a bump map (tsp_shade)
+    output logic [2:0]  out_tk,                 // GB_TRIL: the trilinear pass's weight in quarters (4: none)
     output logic        idle
 );
     localparam int NS = 8;                      // parameter-cache slots (TP16's 16 are out, step 5 of docs/night-2026-12-10.md: JSR does not see the difference (its render is hidden behind
                                                 // the CPU's build phase), SF3's 725 records a picture over 4166 triangle-tile pairs miss 2391 times with 8 instead of 1250;
                                                 // the beats' RAMs are MLABs, 32 deep anyway)
     localparam int SW = $clog2(NS);
-    localparam int PW = 114;                    // payload through the texel cache
+    localparam int PW = 121;                    // payload through the texel cache
 
     // =================================================================================================
     // Parameter cache: tags in registers, the beats in RAMs
@@ -347,6 +351,18 @@ module tsp_front #(
         uc9 <= (lvl8 <= 4'd2) ? 16'h8000 : ~(16'd1 << (5'd17 - 5'(lvl8)));
         tsp9 <= bq[0][31:0]; tex9 <= bq[0][63:32];
     end
+    logic [1:0] sel15;                                          // SRC / DST select, to the payload's stage (five registers, as the texture fields below)
+    gpu_delay #(.W(2), .N(5)) u_dsel (.clk, .d(tsp9[25:24]), .q(sel15));
+    // (GB-425, GB_TRIL) the trilinear passes (filter modes 2 and 3) of a mipmapped texture as an emulator draws them: the polygon's colour and
+    // alpha weighted by the fraction of the mipmap D adjust (pass B) or by one less it (pass A), in quarters. Power Stone and TimeStalkers set
+    // these filter modes on textures without mipmaps, which are drawn whole. Not in the build's macros: no game seen needs it.
+    logic [2:0] tk15;
+`ifdef GB_TRIL
+    gpu_delay #(.W(3), .N(5)) u_dtk (.clk, .q(tk15),                                                           // (only a mipmapped texture: the others are drawn whole)
+                                     .d((!tsp9[14] || !tex9[31]) ? 3'd4 : tsp9[13] ? {1'b0, tsp9[9:8]} : 3'd4 - {1'b0, tsp9[9:8]}));
+`else
+    assign tk15 = 3'd4;
+`endif
 
     // =================================================================================================
     // Stage 9: texel coordinates, sizes, mip offset -> tsp_texel (stages 10-13)
@@ -378,6 +394,9 @@ module tsp_front #(
         if (tex9[31]) vsz = usz;                            // mipmapped textures are square
         ti_usz = usz - lvl9; ti_vsz = vsz - lvl9;
         ti_fmt = tex9[29:27]; ti_vq = tex9[30];
+`ifdef GB_FMT7
+        if (ti_fmt == 3'd7) ti_fmt = 3'd0;                  // the reserved pixel format is taken as 1555 (as Flycast does: Evil Dead, Test Drive Le Mans)
+`endif
         ti_twid = ti_vq || ti_fmt >= 3'd5 || !tex9[26];
         ti_strd = !ti_twid && tex9[25];
         k = usz - lvl9; t = tri4(k);
@@ -481,13 +500,19 @@ module tsp_front #(
     // the payload: {pix, buf, fu, fv, base, off, fogf, tex, inst, ita, ua, offs, fog, fogv, sf, df, shd}
     logic [PW-1:0] pay;
     logic        bg15;
+`ifdef GB_BUMP
+    wire         bump15 = fmt15 == 3'd4 && fl15[12] && !pinfo15[11];
+`else
+    wire         bump15 = 1'b0;
+`endif
     always_comb begin
         logic tex, offs, fog;
         bg15 = pinfo15[11];
-        tex = fl15[12] && !bg15; offs = fl15[13] && !bg15; fog = !fl15[5] && !bg15;
-        pay = {pinfo15[9:0], pinfo15[10], fu15, fv15, base15, off15, fl15[4] ? offr15[31:24] : fg_t15,
+        tex = fl15[12] && !bg15; offs = fl15[13] && !bg15 && !bump15; fog = !fl15[5] && !bg15;
+        pay = {pinfo15[9:0], pinfo15[10], fu15, fv15, base15, off15, (fl15[4] && !fl15[5]) ? offr15[31:24] : fg_t15,
                tex, fl15[1:0], fl15[2], bg15 ? bg_bl[6] : fl15[3], offs, fog, fl15[4],
-               bg15 ? bg_bl[5:3] : fl15[11:9], bg15 ? bg_bl[2:0] : fl15[8:6], pinfo15[12] && fl15[14] && !bg15};
+               bg15 ? bg_bl[5:3] : fl15[11:9], bg15 ? bg_bl[2:0] : fl15[8:6], pinfo15[12] && fl15[14] && !bg15,
+               sel15 & {2{!bg15}}, fl15[5] && fl15[4] && !bg15, (bg15 || !fl15[12]) ? 3'd4 : tk15, bump15};
     end
     logic [PW-1:0] opay;
     logic        tc_ready;
@@ -503,7 +528,7 @@ module tsp_front #(
         .vm_data, .vm_dq(pd_q), .vm_last, .out_valid, .out_argb(out_t), .out_pay(opay), .idle(tc_idle));
     assign credit = tc_ready;
     assign {out_pix, out_buf, out_fu, out_fv, out_base, out_off, out_fogf, out_tex, out_inst, out_ita, out_ua, out_offs,
-            out_fog, out_fogv, out_sf, out_df, out_shd} = opay;
+            out_fog, out_fogv, out_sf, out_df, out_shd, out_ss, out_ds, out_fog3, out_tk, out_bump} = opay;
 
     // =================================================================================================
     // Parameter fetch, and the video-memory read channel shared with the texel cache

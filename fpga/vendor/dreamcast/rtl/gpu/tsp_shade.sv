@@ -41,6 +41,12 @@ module tsp_shade #(
     input  logic [2:0]  in_sf, in_df,           // blend factors
     input  logic        in_at,                  // alpha test (punch-through)
     input  logic        in_shd,                 // in a modifier volume's shadow
+    input  logic        in_ss, in_ds,           // GB_ACC2: the TSP word's SRC / DST select (the secondary accumulation buffer)
+    input  logic        in_fog3,                // GB_FOG3: fog mode 3 (the colour is FOG_COL_RAM, the alpha the table's value in in_fogf; in_fog is 0)
+    input  logic        tile_new,               // GB_ACC2: a pulse when the first of a new tile's pixels is about to be sent (the secondary buffer starts at 0)
+    input  logic        tile_buf,               //          ... and that tile's colour buffer
+    input  logic        in_bump,                // GB_BUMP: a bump-map texel (format 4, decoded as 4444): the texture is white, its alpha the intensity
+    input  logic [2:0]  in_tk,                  // GB_TRIL: the weight of a trilinear pass in quarters (4: none); the fog's blend is not weighted
     // ---- global registers
     input  logic [23:0] fog_col,                // FOG_COL_RAM
     input  logic [23:0] fog_col_vert,           // FOG_COL_VERT
@@ -101,7 +107,11 @@ module tsp_shade #(
     logic hit;
     always_comb begin
         hit = 1'b0;
+`ifdef GB_ACC2
+        for (int s = 1; s <= 5; s++) if (qv[s] && qp[s] == in_pix) hit = 1'b1;                      // (the secondary buffer is one for both tile buffers)
+`else
         for (int s = 1; s <= 5; s++) if (qv[s] && qp[s] == in_pix && qb[s] == in_buf) hit = 1'b1;
+`endif
     end
     assign in_ready = !(HOLD && hit);
     wire take = in_valid && in_ready;
@@ -131,6 +141,38 @@ module tsp_shade #(
     gpu_delay #(.W(19), .N(8))  u_d8  (.clk, .d({in_fog, in_sf, in_df, in_at, in_pix, in_buf}),
                                        .q({fog8, sf8, df8, at8, pix8, buf8}));
     gpu_delay #(.W(11), .N(13)) u_d13 (.clk, .d({in_pix, in_buf}), .q({pix13, buf13}));
+    // GB_ACC2 (the secondary accumulation buffer, TSP word bits 25 and 24): the source of the blend is the secondary buffer's pixel instead of the shaded
+    // colour (SRC select), the destination read and written is the secondary buffer instead of the tile's (DST select). One buffer for both of the tile
+    // buffers; it is not written back. It reads as 0 until it is written in the tile: the word carries
+    // the tile's number (20 bits).
+    // GB_FOG3 (fog mode 3, "look-up table mode 2"): the pixel's colour is FOG_COL_RAM and its alpha the fog table's value.
+    logic        ss8, ds8, f38, ss9, ds9, f39, ss10, ds10, ds11, ds12, ds13;
+    logic [7:0]  fogf8, fogf9;
+    logic [2:0]  tk8;
+    gpu_delay #(.W(6), .N(8)) u_d8x (.clk, .d({in_ss, in_ds, in_fog3, in_tk}), .q({ss8, ds8, f38, tk8}));
+    function automatic logic [7:0] trw(input logic [7:0] x, input logic [2:0] k);
+        case (k)
+            3'd0: return 8'd0;
+            3'd1: return {2'b0, x[7:2]};
+            3'd2: return {1'b0, x[7:1]};
+            3'd3: return 8'(({2'b0, x, 1'b0} + {3'b0, x}) >> 2);
+            default: return x;
+        endcase
+    endfunction
+    always_ff @(posedge clk) begin
+        ss9 <= ss8; ds9 <= ds8; f39 <= f38; ss10 <= ss9; ds10 <= ds9; ds11 <= ds10; ds12 <= ds11; ds13 <= ds12;
+        fogf8 <= fogf7; fogf9 <= fogf8;
+    end
+`ifdef GB_ACC2
+    wire         acc_ss = ss10, acc_ds = ds10, acc_wr = ds13;
+`else
+    wire         acc_ss = 1'b0, acc_ds = 1'b0, acc_wr = 1'b0;
+`endif
+`ifdef GB_FOG3
+    wire         fog3_9 = f39;
+`else
+    wire         fog3_9 = 1'b0;
+`endif
     always_ff @(posedge clk) begin
         fog9 <= fog8; sf9 <= sf8; df9 <= df8; at9 <= at8; fogf7 <= fogf6; fogv7 <= fogv6;
         sf10 <= sf9; df10 <= df9; at10 <= at9;
@@ -180,15 +222,64 @@ module tsp_shade #(
     logic        buf8_r, buf8_rr;            // the buffer of the word read at the end of stage 8
     always_ff @(posedge clk) begin buf8_r <= buf8; buf8_rr <= buf8_r; cq_r <= cq; end
     logic        wb_buf_r, wb_buf_rr;
-    wire  [31:0] s10_dst = cq_r[buf8_rr];
+`ifdef GB_ACC2
+    logic [51:0] sq, sq_r;
+    // the tile's number, one for each of the two colour buffers: the pulse comes while the pixels of the tile before are still on their way here, and
+    // those carry their buffer (20 bits: a pixel left alone for a million tiles would be taken as this tile's)
+    logic [19:0] acc_tile, acc_tag [2];
+    always_ff @(posedge clk) begin
+        sq_r <= sq;
+        if (rst) begin acc_tile <= '0; acc_tag[0] <= '0; acc_tag[1] <= '0; end
+        else if (tile_new) begin acc_tile <= acc_tile + 20'd1; acc_tag[tile_buf] <= acc_tile + 20'd1; end
+    end
+    gpu_sdpram #(.W(52), .D(1024)) u_c2 (.clk, .we(qv[NS] && s13_pass && acc_wr), .wa(pix13), .wd({acc_tag[buf13], s13_out}), .ra(pix8), .q(sq));
+    wire  [31:0] s10_sec = sq_r[51:32] == acc_tag[buf8_rr] ? sq_r[31:0] : 32'd0;
+`else
+    wire  [31:0] s10_sec = 32'd0;
+`endif
+    wire  [31:0] s10_dst = acc_ds ? s10_sec : cq_r[buf8_rr];
     wire  [31:0] wb_c2   = cq_r[wb_buf_rr];
     genvar b;
     generate for (b = 0; b < 2; b++) begin : cbuf
-        wire wr_here = qv[NS] && s13_pass && buf13 == b;
+        wire wr_here = qv[NS] && s13_pass && buf13 == b && !acc_wr;
         wire rd_wb   = wb_valid && wb_buf == b;
         gpu_sdpram #(.W(32), .D(1024)) u_c (.clk, .we(wr_here), .wa(pix13), .wd(s13_out),
                                             .ra(rd_wb ? wb_pix : pix8), .q(cq[b]));
     end endgenerate
+
+    // ---- (GB-425, GB_BUMP) bump mapping (texture format 4: Mat Hoffman's Pro BMX), as an emulator's shader has it: the texel holds two angles,
+    // S (0 .. 90 degrees, the high byte) and R (0 .. 360, the low byte); the offset colour holds K1 (alpha), K2 (red), K3 (green) and the
+    // light's angle Q (blue). The texture is white with alpha = clamp(K1 + K2 sin S + K3 cos S cos(R - Q)). The intensity is made beside the
+    // filter's stages 1-4 from the nearest of the four texels (the angles are not filtered); the offset colour is not added (tsp_front).
+    logic [4:1]  bm_v;
+    logic [7:0]  bm_i4;
+`ifdef GB_BUMP
+    localparam logic [7:0] BM_SIN [256] = '{8'd0, 8'd2, 8'd3, 8'd5, 8'd6, 8'd8, 8'd9, 8'd11, 8'd13, 8'd14, 8'd16, 8'd17, 8'd19, 8'd20, 8'd22, 8'd24, 8'd25, 8'd27, 8'd28, 8'd30, 8'd31, 8'd33, 8'd34, 8'd36, 8'd38, 8'd39, 8'd41, 8'd42, 8'd44, 8'd45, 8'd47, 8'd48, 8'd50, 8'd51, 8'd53, 8'd55, 8'd56, 8'd58, 8'd59, 8'd61, 8'd62, 8'd64, 8'd65, 8'd67, 8'd68, 8'd70, 8'd71, 8'd73, 8'd74, 8'd76, 8'd77, 8'd79, 8'd80, 8'd82, 8'd83, 8'd85, 8'd86, 8'd88, 8'd89, 8'd91, 8'd92, 8'd94, 8'd95, 8'd96, 8'd98, 8'd99, 8'd101, 8'd102, 8'd104, 8'd105, 8'd107, 8'd108, 8'd109, 8'd111, 8'd112, 8'd114, 8'd115, 8'd116, 8'd118, 8'd119, 8'd121, 8'd122, 8'd123, 8'd125, 8'd126, 8'd127, 8'd129, 8'd130, 8'd132, 8'd133, 8'd134, 8'd136, 8'd137, 8'd138, 8'd140, 8'd141, 8'd142, 8'd143, 8'd145, 8'd146, 8'd147, 8'd149, 8'd150, 8'd151, 8'd152, 8'd154, 8'd155, 8'd156, 8'd157, 8'd159, 8'd160, 8'd161, 8'd162, 8'd164, 8'd165, 8'd166, 8'd167, 8'd168, 8'd169, 8'd171, 8'd172, 8'd173, 8'd174, 8'd175, 8'd176, 8'd178, 8'd179, 8'd180, 8'd181, 8'd182, 8'd183, 8'd184, 8'd185, 8'd186, 8'd187, 8'd188, 8'd190, 8'd191, 8'd192, 8'd193, 8'd194, 8'd195, 8'd196, 8'd197, 8'd198, 8'd199, 8'd200, 8'd201, 8'd202, 8'd203, 8'd203, 8'd204, 8'd205, 8'd206, 8'd207, 8'd208, 8'd209, 8'd210, 8'd211, 8'd212, 8'd213, 8'd213, 8'd214, 8'd215, 8'd216, 8'd217, 8'd218, 8'd218, 8'd219, 8'd220, 8'd221, 8'd222, 8'd222, 8'd223, 8'd224, 8'd225, 8'd225, 8'd226, 8'd227, 8'd228, 8'd228, 8'd229, 8'd230, 8'd230, 8'd231, 8'd232, 8'd232, 8'd233, 8'd234, 8'd234, 8'd235, 8'd235, 8'd236, 8'd237, 8'd237, 8'd238, 8'd238, 8'd239, 8'd239, 8'd240, 8'd241, 8'd241, 8'd242, 8'd242, 8'd243, 8'd243, 8'd243, 8'd244, 8'd244, 8'd245, 8'd245, 8'd246, 8'd246, 8'd247, 8'd247, 8'd247, 8'd248, 8'd248, 8'd248, 8'd249, 8'd249, 8'd249, 8'd250, 8'd250, 8'd250, 8'd251, 8'd251, 8'd251, 8'd251, 8'd252, 8'd252, 8'd252, 8'd252, 8'd253, 8'd253, 8'd253, 8'd253, 8'd253, 8'd254, 8'd254, 8'd254, 8'd254, 8'd254, 8'd254, 8'd254, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255};
+    localparam logic signed [8:0] BM_COS [256] = '{9'sd255, 9'sd255, 9'sd255, 9'sd254, 9'sd254, 9'sd253, 9'sd252, 9'sd251, 9'sd250, 9'sd249, 9'sd247, 9'sd246, 9'sd244, 9'sd242, 9'sd240, 9'sd238, 9'sd236, 9'sd233, 9'sd231, 9'sd228, 9'sd225, 9'sd222, 9'sd219, 9'sd215, 9'sd212, 9'sd208, 9'sd205, 9'sd201, 9'sd197, 9'sd193, 9'sd189, 9'sd185, 9'sd180, 9'sd176, 9'sd171, 9'sd167, 9'sd162, 9'sd157, 9'sd152, 9'sd147, 9'sd142, 9'sd136, 9'sd131, 9'sd126, 9'sd120, 9'sd115, 9'sd109, 9'sd103, 9'sd98, 9'sd92, 9'sd86, 9'sd80, 9'sd74, 9'sd68, 9'sd62, 9'sd56, 9'sd50, 9'sd44, 9'sd37, 9'sd31, 9'sd25, 9'sd19, 9'sd13, 9'sd6, 9'sd0, -9'sd6, -9'sd13, -9'sd19, -9'sd25, -9'sd31, -9'sd37, -9'sd44, -9'sd50, -9'sd56, -9'sd62, -9'sd68, -9'sd74, -9'sd80, -9'sd86, -9'sd92, -9'sd98, -9'sd103, -9'sd109, -9'sd115, -9'sd120, -9'sd126, -9'sd131, -9'sd136, -9'sd142, -9'sd147, -9'sd152, -9'sd157, -9'sd162, -9'sd167, -9'sd171, -9'sd176, -9'sd180, -9'sd185, -9'sd189, -9'sd193, -9'sd197, -9'sd201, -9'sd205, -9'sd208, -9'sd212, -9'sd215, -9'sd219, -9'sd222, -9'sd225, -9'sd228, -9'sd231, -9'sd233, -9'sd236, -9'sd238, -9'sd240, -9'sd242, -9'sd244, -9'sd246, -9'sd247, -9'sd249, -9'sd250, -9'sd251, -9'sd252, -9'sd253, -9'sd254, -9'sd254, -9'sd255, -9'sd255, -9'sd255, -9'sd255, -9'sd255, -9'sd254, -9'sd254, -9'sd253, -9'sd252, -9'sd251, -9'sd250, -9'sd249, -9'sd247, -9'sd246, -9'sd244, -9'sd242, -9'sd240, -9'sd238, -9'sd236, -9'sd233, -9'sd231, -9'sd228, -9'sd225, -9'sd222, -9'sd219, -9'sd215, -9'sd212, -9'sd208, -9'sd205, -9'sd201, -9'sd197, -9'sd193, -9'sd189, -9'sd185, -9'sd180, -9'sd176, -9'sd171, -9'sd167, -9'sd162, -9'sd157, -9'sd152, -9'sd147, -9'sd142, -9'sd136, -9'sd131, -9'sd126, -9'sd120, -9'sd115, -9'sd109, -9'sd103, -9'sd98, -9'sd92, -9'sd86, -9'sd80, -9'sd74, -9'sd68, -9'sd62, -9'sd56, -9'sd50, -9'sd44, -9'sd37, -9'sd31, -9'sd25, -9'sd19, -9'sd13, -9'sd6, 9'sd0, 9'sd6, 9'sd13, 9'sd19, 9'sd25, 9'sd31, 9'sd37, 9'sd44, 9'sd50, 9'sd56, 9'sd62, 9'sd68, 9'sd74, 9'sd80, 9'sd86, 9'sd92, 9'sd98, 9'sd103, 9'sd109, 9'sd115, 9'sd120, 9'sd126, 9'sd131, 9'sd136, 9'sd142, 9'sd147, 9'sd152, 9'sd157, 9'sd162, 9'sd167, 9'sd171, 9'sd176, 9'sd180, 9'sd185, 9'sd189, 9'sd193, 9'sd197, 9'sd201, 9'sd205, 9'sd208, 9'sd212, 9'sd215, 9'sd219, 9'sd222, 9'sd225, 9'sd228, 9'sd231, 9'sd233, 9'sd236, 9'sd238, 9'sd240, 9'sd242, 9'sd244, 9'sd246, 9'sd247, 9'sd249, 9'sd250, 9'sd251, 9'sd252, 9'sd253, 9'sd254, 9'sd254, 9'sd255, 9'sd255};
+    // (the tables in logic, not in a block RAM: a RAM's output straight into the products is a long way)
+    (* rom_style = "distributed" *) logic [7:0] bm_sin_m [256];
+    (* rom_style = "distributed" *) logic signed [8:0] bm_cos_m [256];
+    initial for (int i = 0; i < 256; i++) begin bm_sin_m[i] = BM_SIN[i]; bm_cos_m[i] = BM_COS[i]; end
+    logic [7:0]  bm_sin1, bm_cos1, bm_k1 [1:3], bm_k2, bm_k3 [1:2];
+    logic signed [8:0]  bm_cr1;
+    logic [15:0] bm_p1;
+    logic signed [17:0] bm_c2, bm_p2;
+    logic [8:0]  bm_s3;
+    always_ff @(posedge clk) begin
+        logic [31:0] tn; logic [7:0] bs_, br_; logic signed [10:0] sum;
+        bm_v <= {bm_v[3:1], in_bump};
+        tn = in_fv[7] ? (in_fu[7] ? in_t11 : in_t01) : (in_fu[7] ? in_t10 : in_t00);
+        bs_ = {tn[31:28], tn[23:20]}; br_ = {tn[15:12], tn[7:4]};
+        bm_sin1 <= bm_sin_m[bs_]; bm_cos1 <= bm_sin_m[~bs_]; bm_cr1 <= bm_cos_m[8'(br_ - in_off[7:0])];   // (the full turn is taken as 256 steps)
+        bm_k1[1] <= in_off[31:24]; bm_k2 <= in_off[23:16]; bm_k3[1] <= in_off[15:8];
+        bm_p1 <= bm_k2 * bm_sin1; bm_c2 <= $signed({1'b0, bm_cos1}) * bm_cr1; bm_k1[2] <= bm_k1[1]; bm_k3[2] <= bm_k3[1];
+        bm_p2 <= $signed({1'b0, bm_k3[2]}) * $signed(bm_c2[16:8]); bm_s3 <= {1'b0, bm_k1[2]} + {1'b0, bm_p1[15:8]};
+        sum = $signed({2'b0, bm_s3}) + $signed(bm_p2[17:8]);
+        bm_i4 <= sum < 0 ? 8'd0 : sum > 255 ? 8'hFF : 8'(sum);
+    end
+`else
+    assign bm_v = '0; assign bm_i4 = '0;
+`endif
 
     always_ff @(posedge clk) begin
         logic [7:0] tb [4], bb [4];             // the filtered rows, for the differences along v
@@ -241,6 +332,7 @@ module tsp_shade #(
         begin
             logic [7:0] tex [4], ta, bs;
             for (int i = 0; i < 4; i++) tex[i] = pr(s4_A[i], s4_p[i/2], !i[0]);
+            if (bm_v[4]) begin tex[0] = 8'hFF; tex[1] = 8'hFF; tex[2] = 8'hFF; tex[3] = bm_i4; end
             ta = tex[3];
             for (int i = 0; i < 3; i++) begin
                 bs = s4_b[i*8 +: 8];
@@ -277,18 +369,18 @@ module tsp_shade #(
         // 9: fog products
         for (int j = 0; j < 2; j++) s9_p[j] <= s8_x[j] * s10(s8_f);
         for (int i = 0; i < 3; i++) s9_A[i] <= pa(s8_col[i], s8_f, i != 1);
-        s9_col <= s8_col;
+        for (int i = 0; i < 4; i++) s9_col[i] <= trw(s8_col[i], tk8);
         // 10: the source colour; the destination arrives
-        s10_src[0] <= fog9 ? pr(s9_A[0], s9_p[0], 1'b1) : s9_col[0];
-        s10_src[1] <= fog9 ? pr(s9_A[1], s9_p[0], 1'b0) : s9_col[1];
-        s10_src[2] <= fog9 ? pr(s9_A[2], s9_p[1], 1'b1) : s9_col[2];
-        s10_src[3] <= s9_col[3];
+        s10_src[0] <= fog3_9 ? fog_col[7:0]   : fog9 ? pr(s9_A[0], s9_p[0], 1'b1) : s9_col[0];
+        s10_src[1] <= fog3_9 ? fog_col[15:8]  : fog9 ? pr(s9_A[1], s9_p[0], 1'b0) : s9_col[1];
+        s10_src[2] <= fog3_9 ? fog_col[23:16] : fog9 ? pr(s9_A[2], s9_p[1], 1'b1) : s9_col[2];
+        s10_src[3] <= fog3_9 ? fogf9 : s9_col[3];
         // 11: the blend factors
         begin
-            logic [7:0] sa, da; sa = s10_src[3]; da = s10_dst[31:24];
+            logic [7:0] sa, da; sa = acc_ss ? s10_sec[31:24] : s10_src[3]; da = s10_dst[31:24];
             for (int i = 0; i < 4; i++) begin
                 logic [7:0] s, d, fs, fd;
-                s = s10_src[i]; d = ch(s10_dst, i);
+                s = acc_ss ? ch(s10_sec, i) : s10_src[i]; d = ch(s10_dst, i);
                 // factors 0..7: 0, 1, d (the destination / source colour), 1 - that, alpha of the source, 1 - that, alpha of the destination, 1 - that
                 // = a pick of {0, other colour, sa, da} inverted when the code's bit 0 is set
                 case (sf10[2:1])
@@ -302,7 +394,7 @@ module tsp_shade #(
                 s11_s[i] <= s10({1'b0, s}); s11_fs[i] <= s10({1'b0, fs} + fs[7]);
                 s11_d[i] <= s10({1'b0, d}); s11_fd[i] <= s10({1'b0, fd} + fd[7]);
             end
-            s11_pass <= !at10 || sa >= at_ref;
+            s11_pass <= !at10 || s10_src[3] >= at_ref;
         end
         // 12: blend products
         for (int i = 0; i < 4; i++) begin s12_ps[i] <= s11_s[i] * s11_fs[i]; s12_pd[i] <= s11_d[i] * s11_fd[i]; end
