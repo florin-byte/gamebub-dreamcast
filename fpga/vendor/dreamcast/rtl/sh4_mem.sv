@@ -44,6 +44,9 @@ endmodule
 module sh4_dcache (
   input  logic        clk,
   input  logic        rst,
+  input  logic        xw_v,           // GB_XINV (GB-433): a write to main RAM was taken by the memory (any writer); xw_b: not the CPU's own
+  input  logic        xw_b,
+  input  logic [23:5] xw_a,           // its line
   input  logic        oc_inv,         // a pulse from outside: the whole operand cache is invalidated (as a CCR write with OCI), e.g. when a DMA has written the RAM
   // core, EX stage
   input  logic        e_req,
@@ -61,6 +64,9 @@ module sh4_dcache (
   output logic [31:0] m_rdata,
   output logic        m_miss,
   output logic        hold,
+`ifdef GB_UBIRQ
+  output logic        ub_pend,       // (GB-432) a word fetched for an uncached load that is being replayed waits for that load
+`endif
   // core, MEM stage: stores and maintenance (qualified by the core: committed this cycle)
   input  logic        w_req,
   input  logic [31:0] w_addr,
@@ -160,8 +166,9 @@ module sh4_dcache (
 
 
   // ---------------------------------------------------------------- arrays
-  typedef enum logic [2:0] {S_IDLE, S_WAIT, S_RD, S_DATA, S_INV} st_t;
+  typedef enum logic [2:0] {S_IDLE, S_WAIT, S_RD, S_DATA, S_INV, S_XI} st_t;
   st_t st;
+  logic        xi_w;                        // GB_XINV: the line of a write from outside is invalidated in this clock
   logic        kind_fill;                   // the running miss is a line fill (else an uncached word)
   logic        oci_pend;                    // a CCR write with OCI waits for the cache to be idle (the sweep starts then; a miss that starts in the same clock or is running must not drop it)
   logic        ocbi_ih;                     // an OCBI invalidates its index: only if the tag hits (the hit is late), or, with D64K, always (an invalidated line that did not match is a refetch, the cache is write-through: the tag RAMs' write enables no longer wait for the four banks' hit)
@@ -218,8 +225,8 @@ module sh4_dcache (
     // (loaded where ms_a is: the sweep (S_INV) writes every bank at the index it counts)
     // the write enable of each bank from the write's own source and the bank bits of its own address (both early), not from the address mux
     wire         fw_we = fill_w && !tw_steal && rd_valid && rd_last && pf_last_ok;
-    wire         ms_we = fw_we || st == S_INV || (!fill_w && st != S_INV && pf_inval);
-    wire         wa_we = st != S_INV && (fill_w ? ocbi_commit : (pf_late || ocbi_ih));
+    wire         ms_we = fw_we || st == S_INV || xi_w || (!fill_w && st != S_INV && pf_inval);
+    wire         wa_we = st != S_INV && (fill_w ? inv_commit : (pf_late || ocbi_ih));
     always_comb begin
       oaa_w = st_commit && w_oaa && st != S_INV;                  // (the address-array write of the tag write mux below)
       for (int k = 0; k < NBK; k++)
@@ -344,14 +351,38 @@ module sh4_dcache (
   assign w_oaa       = (w_addr[31:24] == 8'hF4);          // the operand cache's address array (P4, 0xF4000000 + entry * 32): a store sets the entry's V bit (data bit 0)
   assign w_ocr       = ccr_ora && (w_addr[31:26] == 6'b011111);
   assign w_cacheable = ccr_oce && (w_addr[31:29] != 3'b101) && (w_addr[31:29] != 3'b111) && !w_ocr;
+  // GB_P2INV (GB-433): a store to main RAM by its uncached alias (P2) invalidates its index, as an OCBI does. On the chip such a store leaves a line
+  // of that address as it is, but there the line is present only if the program loaded it lately (16 KiB); here the cache is larger and the next-line
+  // prefetch and PREF bring lines that the program never read, so an old line outlives the store: the BIOS's GD-ROM PIO loop stores the sectors by P2
+  // and the game reads them by P1 (Quake III: system.zip read that way was parsed from old lines, and the game left for the BIOS menu).
+  logic        p2_st, inv_commit;
+`ifdef GB_P2INV
+  assign p2_st      = st_commit && (w_addr[31:29] == 3'b101) && (w_addr[28:26] == 3'b011);
+`else
+  assign p2_st      = 1'b0;
+`endif
+  // GB_XINV (GB-433): the general rule of the caches larger than the chip's: whatever writes main RAM beside the operand cache invalidates the line.
+  // A store-queue burst to main RAM (QACR area 3; with address translation every burst, the page is known a clock later) invalidates its index when
+  // the PREF commits, as an OCBI does: the line's index is in the PREF's own address. The writes of the other masters come in by xw_* (below).
+  logic        sq_inv;
+`ifdef GB_XINV
+ `ifdef SQ_TLB
+  assign sq_inv     = pref_commit && w_sq && (((w_addr[5] ? qacr1 : qacr0) == 3'b011) || mmucr_q[0]);
+ `else
+  assign sq_inv     = pref_commit && w_sq && ((w_addr[5] ? qacr1 : qacr0) == 3'b011);
+ `endif
+`else
+  assign sq_inv     = 1'b0;
+`endif
+  assign inv_commit = ocbi_commit || p2_st || sq_inv;
   assign st_hit      = w_cacheable && tag_hit;          // (the access in MEM is the one whose tag was read in EX)
   assign push        = st_commit && !w_p4 && !w_ocr;
 `ifdef D64K
-  assign ocbi_ih     = ocbi_commit;
+  assign ocbi_ih     = inv_commit;
 `elsif WI_DIW
-  assign ocbi_ih     = ocbi_commit;                             // (as D64K: the tag compare is not in the tags' write enables and address)
+  assign ocbi_ih     = inv_commit;                             // (as D64K: the tag compare is not in the tags' write enables and address)
 `else
-  assign ocbi_ih     = ocbi_commit && st_hit;
+  assign ocbi_ih     = (ocbi_commit && st_hit) || (p2_st && tag_hit);
 `endif
   sh4_sdp #(.AW(11), .DW(32)) ocram (.clk, .ra({ccr_oix ? e_addr[25] : e_addr[13], e_addr[11:2]}), .rq(ocr_q),
       .we(st_commit && w_ocr), .be(w_be), .wa({ccr_oix ? w_addr[25] : w_addr[13], w_addr[11:2]}), .wd(w_data));
@@ -363,9 +394,12 @@ module sh4_dcache (
 
   // last store / invalidate seen in MEM: a load right behind it read the arrays before the write landed
   logic        lst_v, lst_line; logic [28:0] lst_a;
+  logic [2:0]  xi_n; logic [1:0] xi_wp, xi_rp; logic [23:5] xi_q [4]; logic [23:5] xi_last; logic xi_ovf; logic [9:0] xi_quiet;
+  logic        lst_sq, cf_s_q;              // (GB_XINV) a load right behind a store-queue PREF, to the line it invalidates, read the tags before
+  always_ff @(posedge clk) begin lst_sq <= sq_inv; cf_s_q <= (e_addr[25:5] == w_addr[25:5]); end
   always_ff @(posedge clk) begin
     lst_v <= (st_commit && !w_p4) || (ocbi_commit && st_hit);
-    lst_line <= ocbi_commit; lst_a <= w_addr[28:0];
+    lst_line <= inv_commit; lst_a <= w_addr[28:0];
     pw_v <= st_commit && st_hit && !rst; pw_a <= w_addr[28:2]; pw_d <= w_data; pw_be <= w_be;
     pw2_v <= pw_v && !rst; pw2_a <= pw_a;
   end
@@ -380,9 +414,9 @@ module sh4_dcache (
     cf_l2_q <= (e_addr[28:2] == w_addr[28:2]);
     cf_p_q  <= (e_addr[28:2] == pw_a);
   end
-  assign conflict = oaa_q || (lst_v && (lst_line ? cf_l5_q : cf_l2_q)) || (pw2_v && cf_p_q);
+  assign conflict = oaa_q || (lst_v && (lst_line ? cf_l5_q : cf_l2_q)) || (pw2_v && cf_p_q) || (lst_sq && cf_s_q);
 `else
-  assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_c[28:5]) : (lst_a[28:2] == ea_c[28:2]))) || (pw2_v && pw2_a == ea_c[28:2]);
+  assign conflict = oaa_q || (lst_v && (lst_line ? (lst_a[28:5] == ea_c[28:5]) : (lst_a[28:2] == ea_c[28:2]))) || (pw2_v && pw2_a == ea_c[28:2]) || (lst_sq && cf_s_q);
 `endif
 
   // ---------------------------------------------------------------- loads
@@ -393,6 +427,9 @@ module sh4_dcache (
   logic [1:0]  ub_v; logic [26:0] ub_a0, ub_a1; logic [31:0] ub_d0, ub_d1; logic ub_rp, ub_slot, ub_used;
   logic        ub_hit, busy, serve, is_p4_ld;
   logic [31:0] ub_rd;
+`ifdef GB_UBIRQ
+  assign ub_pend = |ub_v;
+`endif
   assign ub_hit  = ub_rp ? (ub_v[1] && ub_a1 == ea_c[28:2]) : (ub_v[0] && ub_a0 == ea_c[28:2]);
   assign ub_rd   = ub_rp ? ub_d1 : ub_d0;
   assign wb_empty = (wf_n == '0) && (sq_st == SQ_IDLE) && !o_v && !w_req;
@@ -456,22 +493,23 @@ module sh4_dcache (
   // writes its tag only with its last beat, and if that is this clock the fill is not made valid (write-through: a refetch is all it costs).
   // The OCBI invalidates its index whether it hits or not (the hit is late; invalidating a clean line loses nothing). Before this an OCBI in
   // a fill's data phase was lost: the BIOS logo (OCBI, then the vertex through a store queue, then a load of it) read the stale line.
-  assign tw_steal = fill_w && (ocbi_commit || (st_commit && w_oaa));
+  assign tw_steal = fill_w && (inv_commit || (st_commit && w_oaa));
   assign pf_beat_lost = fill_w && rd_valid && pw_v;
   // (an early fill keeps its line through a store to it by the uncached alias: as on the chip, where the fill is over first, the line holds the
   // old words; the beats still to come were read before the store reached the SDRAM, whose controller takes a write only after the whole burst)
   // a store or OCBI to the line being prefetched (by the index alone: one to another line of that index spoils the fill too, which only costs a refetch)
-  assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == ms_a[IH:5]);
+  assign pf_same = (st != S_IDLE) && lf && ((st_commit && !w_p4 && (kind_pf || w_cacheable)) || inv_commit) && (w_addr[IH:5] == ms_a[IH:5]);
   assign pf_bad_eff = pf_bad || pf_beat_lost || pf_same;
   assign pf_last_ok = !lf || !pf_bad_eff;
   assign other_tag_w = ocbi_ih || (st_commit && w_oaa);
+  assign xi_w = (st == S_XI) && !other_tag_w;          // (a commit that wants the tag port in that clock has it: the line waits a clock)
   // A store or OCBI that reads the tags (in EX) before a prefetch's last beat and commits (in MEM) right after it, to that line, saw it invalid: it updated nothing, so the line is
   // invalidated again in that clock.
   logic pf_last_q, pf_last_k; logic [28:5] pf_last_a; logic pf_late;
-  assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || ocbi_commit) && (w_addr[IH:5] == pf_last_a[IH:5]);   // (index alone: the cache is write-through, invalidating a clean line loses nothing)
+  assign pf_late = pf_last_q && ((st_commit && !w_p4 && (pf_last_k || w_cacheable)) || inv_commit) && (w_addr[IH:5] == pf_last_a[IH:5]);   // (index alone: the cache is write-through, invalidating a clean line loses nothing)
   assign pf_inval = (st == S_RD) && lf && !pf_invd && !other_tag_w;         // the victim of the prefetch is invalidated first
   always_comb begin
-    tag_we = 1'b0; tag_wa = ((fill_w && !tw_steal) || st == S_INV || pf_inval) ? ms_a[IH:5] : w_addr[IH:5]; tag_wd = {fill_w && !tw_steal, fill_tag};   // (pf_late: the store's line is w_addr's)
+    tag_we = 1'b0; tag_wa = ((fill_w && !tw_steal) || st == S_INV || pf_inval || xi_w) ? ms_a[IH:5] : w_addr[IH:5]; tag_wd = {fill_w && !tw_steal, fill_tag};   // (pf_late: the store's line is w_addr's)
     dw_en_ev = 1'b0; dw_en_od = 1'b0; dw_wa = {pw_a[IH:5], pw_a[4:3]};
     dw_wd_ev = pw_d; dw_wd_od = pw_d; dw_be_ev = pw_be; dw_be_od = pw_be;
     pfb_we = 1'b0; pfb_wa = ea_q[IH:5]; pfb_wd = 1'b0;
@@ -483,11 +521,11 @@ module sh4_dcache (
     // the tag port (a store that hits does not use it)
     if (tw_steal) begin
       tag_we = 1'b1;
-      if (st_commit) tag_wd = {w_data[0], w_data[28:14]};
+      if (st_commit && w_oaa) tag_wd = {w_data[0], w_data[28:14]};
     end else if (fill_w) begin
       tag_we = rd_valid && rd_last && pf_last_ok;
       if (rd_valid && rd_last) begin pfb_we = 1'b1; pfb_wa = fill_idx; pfb_wd = kind_pf && pf_last_ok; end         // (a line filled by a demand miss is not a prefetched one)
-    end else if (st == S_INV) begin
+    end else if (st == S_INV || xi_w) begin
       tag_we = 1'b1;
     end else begin
       if (pf_inval || pf_late) begin tag_we = 1'b1; tag_wd[15] = 1'b0; end                       // (the victim of a prefetch, no other tag write in this clock; a prefetched line that a store or OCBI missed)
@@ -558,6 +596,7 @@ module sh4_dcache (
     ici_pulse <= 1'b0;
     if (rst) begin
       st <= S_IDLE; oci_pend <= 1'b0; ccr <= 32'd0; qacr0 <= 3'd0; qacr1 <= 3'd0; wf_w <= '0; wf_r <= '0; wf_n <= '0;
+      xi_n <= 3'd0; xi_wp <= 2'd0; xi_rp <= 2'd0; xi_ovf <= 1'b0; xi_quiet <= '0;
 `ifdef SQ_TLB
       mmucr_q <= '0;
 `endif
@@ -572,6 +611,20 @@ module sh4_dcache (
       // stores clear the uncached word buffer (it may hold the word being written)
       if (st_commit) ub_v <= 2'b00;
       if (oc_inv) oci_pend <= 1'b1;
+`ifdef GB_XINV
+      // the lines written by the other masters (Maple's answers; not the CPU's own stores, which update or invalidate at their commit): four wait for the cache
+      // to be idle; more than that (a GD-DMA: thousands of lines) and the whole cache is swept once the stream has paused for 1024 clocks
+      if (xw_v && xw_b) begin
+        xi_quiet <= '0;
+        if (!(xi_n != 3'd0 && xi_last == xw_a)) begin
+          if (xi_n == 3'd4) xi_ovf <= 1'b1;
+          else begin xi_q[xi_wp] <= xw_a; xi_wp <= xi_wp + 2'd1; xi_last <= xw_a; end
+        end
+      end else if (!(&xi_quiet)) xi_quiet <= xi_quiet + 10'd1;
+      xi_n <= xi_n + 3'((xw_v && xw_b && !(xi_n != 3'd0 && xi_last == xw_a) && xi_n != 3'd4)) - 3'(xi_w);
+      if (xi_w) xi_rp <= xi_rp + 2'd1;
+      if (xi_ovf && (&xi_quiet)) begin oci_pend <= 1'b1; xi_ovf <= 1'b0; end
+`endif
       // the instruction cache's address array (0xF0000000-0xF0FFFFFF): a store (a program invalidating code it loaded, entry by entry) invalidates the
       // whole instruction cache (its entries and tags are not built; stores that come in a loop are taken by the one sweep, or one more after it)
       if (st_commit && w_addr[31:24] == 8'hF0) ici_pulse <= 1'b1;
@@ -657,6 +710,9 @@ module sh4_dcache (
             ms_a <= a; msb_q <= 8'b00000001 << a[IH:14];
           end
           if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[IH:5] <= '0; oci_pend <= 1'b0; end
+`ifdef GB_XINV
+          else if (xi_n != 3'd0 && !dm_v) begin st <= S_XI; ms_a[IH:5] <= xi_q[xi_rp][IH:5]; msb_q <= 8'b00000001 << xi_q[xi_rp][IH:14]; end   // (a load that misses in this clock is replayed; a queued miss goes first: its dm_drop lasts one clock)
+`endif
           else if (start_fill) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b1; pf_bad <= 1'b0; pf_invd <= 1'b0; end
           else if (start_unc) begin st <= wb_empty ? S_RD : S_WAIT; kind_fill <= 1'b0; ub_slot <= ub_rp; end
           else if (dm_v && (dm_drop || !m_mv)) begin       // (dm_drop lasts one clock: it is taken in it)
@@ -685,6 +741,7 @@ module sh4_dcache (
             ub_v[ub_slot] <= 1'b1; st <= S_IDLE;
           end
         end
+        S_XI:  if (xi_w) st <= S_IDLE;
         S_INV: begin
           ms_a[IH:5] <= ms_a[IH:5] + 1'b1;
           if (&ms_a[IH:5]) st <= S_IDLE;
@@ -743,6 +800,9 @@ module sh4_icache #(
   input  logic        rst,
   input  logic        ice,
   input  logic        ici,
+  input  logic        xw_v,           // GB_XINV (GB-433): a write to main RAM was taken by the memory (any writer); xw_b: not the CPU's own
+  input  logic        xw_b,
+  input  logic [23:5] xw_a,           // its line
   // core
   input  logic        if_req,
   input  logic [31:0] if_addr,
@@ -830,7 +890,23 @@ module sh4_icache #(
 
 `ifdef IC_PF
   assign pf_ix = ix({3'b000, pf_a, 5'd0});
+`ifdef GB_XINV
+  // GB_XINV (GB-433): every write to main RAM looks its line up in the second copy of the tags (the prefetch's check waits a clock for it). A line that is in
+  // the cache, is being filled, or was made valid in the two clocks before, is invalidated once the cache is idle (kl_*; a second one while the first waits:
+  // the whole cache is swept). The tag's bits 25:24 are not compared (the RAM's images). One way only (the copy is of way 0).
+  logic        lk_v, lk1_v, kl_v, kl_go, kq;  logic [23:5] lk_a, lk1_a, kl_a, rw_a;  logic [1:0] rw_c;
+  wire [ISETB-1:0] lk_ix = ix({8'h0C, lk_a, 5'd0});
+  wire [ISETB-1:0] kl_ix = ix({8'h0C, kl_a, 5'd0});
+  wire         lk_hit  = pf_tq[TW] && (pf_tq[TW-1 -: 3] == 3'b011) && (pf_tq[23-ISETB-5:0] == lk1_a[23:ISETB+5]);
+  wire         lk_fly  = ((st == S_RD || st == S_DATA || st == S_RE || st == S_RESP) && a_fill && (a_addr[23:5] == lk1_a))
+                       || ((pst != P_IDLE) && (pf_a[23:5] == lk1_a)) || ((rw_c != 2'd0) && (rw_a == lk1_a));
+  assign kq    = lk1_v && (lk_hit || lk_fly);
+  assign kl_go = kl_v && (st == S_IDLE) && !a_v && (pst == P_IDLE);
+  sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags_pf (.clk, .ra(lk_v ? lk_ix : pf_ix), .rq(pf_tq), .we(tag_we[0]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
+  initial if (IWAYS != 1) $error("sh4_icache: GB_XINV is built for one way");
+`else
   sh4_sdp #(.AW(ISETB), .DW(TW + 1)) tags_pf (.clk, .ra(pf_ix), .rq(pf_tq), .we(tag_we[0]), .be(3'b111), .wa(tag_wa), .wd(tag_wd));
+`endif
   sh4_sdp #(.AW(ISETB), .DW(1)) pfbits (.clk, .ra(ra_ix), .rq(pfb_q), .we(pfb_we), .be(1'b1), .wa(pfb_wa), .wd(pfb_wd));
 `endif
 `ifdef IC_ACLS
@@ -860,7 +936,11 @@ module sh4_icache #(
   end
 
   // (not while an ICI waits: a request taken in the clock the sweep starts would be looked up after it with tags read for another address)
+`ifdef GB_XINV
+  assign if_ready = !a_v && (st == S_IDLE) && !ici_pend && !kl_v;
+`else
   assign if_ready = !a_v && (st == S_IDLE) && !ici_pend;
+`endif
   logic        rsel;                              // the way whose data answers: the one that hit, or the one just filled
   always_comb begin
     rsel = 1'b0;
@@ -914,6 +994,9 @@ module sh4_icache #(
       tag_wa = pf_ix; tag_wd = {1'b1, pf_a[28:ISETB+5]}; if (rd_valid && rd_last) tag_we[0] = 1'b1;
       if (rd_valid && rd_last) begin pfb_we = 1'b1; pfb_wa = pf_ix; pfb_wd = 1'b1; end
     end else if (st == S_IDLE && a_v && a_cacheable && hit && pfb_q) begin pfb_we = 1'b1; pfb_wa = a_ix; pfb_wd = 1'b0; end   // the first use of a prefetched line
+`ifdef GB_XINV
+    if (kl_go) begin tag_wa = kl_ix; tag_wd = '0; tag_we[0] = 1'b1; end
+`endif
 `endif
     mru_we = 1'b0; mru_wa = a_ix; mru_wd = 1'b0;
     if (IWAYS == 2) begin
@@ -941,11 +1024,24 @@ module sh4_icache #(
 `ifdef IC_PF
       pst <= P_IDLE; pf_v <= 1'b0; chk <= 1'b0; pw_unc <= 1'b0;
 `endif
+`ifdef GB_XINV
+      lk_v <= 1'b0; lk1_v <= 1'b0; kl_v <= 1'b0; rw_c <= 2'd0;
+`endif
 `ifdef IC_EF
       er <= 2'd0;
 `endif
     end else begin
       if (ici) ici_pend <= 1'b1;
+`ifdef GB_XINV
+      lk_v <= xw_v; lk_a <= xw_a; lk1_v <= lk_v; lk1_a <= lk_a;
+      if (tag_we[0] && tag_wd[TW]) begin rw_c <= 2'd2; rw_a <= (pst == P_DATA) ? pf_a[23:5] : a_addr[23:5]; end
+      else if (rw_c != 2'd0) rw_c <= rw_c - 2'd1;
+      if (kl_go) kl_v <= 1'b0;
+      if (kq) begin
+        if (kl_v && !kl_go && kl_a != lk1_a) ici_pend <= 1'b1;
+        else begin kl_v <= 1'b1; kl_a <= lk1_a; end
+      end
+`endif
 `ifdef IC_PF
       if (ici_pend && st == S_IDLE && !a_v && !pf_busy) begin st <= S_INV; inv_cnt <= '0; ici_pend <= 1'b0; end
 `else
@@ -1020,7 +1116,11 @@ module sh4_icache #(
         end
         if (cand && !pf_v && pst == P_IDLE) begin pf_v <= 1'b1; pf_a <= cand_a; end
         case (pst)
+`ifdef GB_XINV
+          P_IDLE: if (pf_v && st == S_IDLE && !a_v && !ici_pend && !ici && !lk_v && !kl_v) begin pst <= P_CHK; pf_v <= 1'b0; end
+`else
           P_IDLE: if (pf_v && st == S_IDLE && !a_v && !ici_pend && !ici) begin pst <= P_CHK; pf_v <= 1'b0; end
+`endif
           P_CHK:  if (pf_tq[TW] && pf_tq[TW-1:0] == pf_a[28:ISETB+5]) pst <= P_IDLE; else pst <= P_INV;
           P_INV:  pst <= P_RD;
           P_RD:   if (rd_ready) begin pst <= P_DATA; pf_beat <= 2'd0; end

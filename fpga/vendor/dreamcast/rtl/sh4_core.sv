@@ -67,6 +67,9 @@ module sh4_core
   input  logic [31:0] dr_data,
   input  logic        dr_miss,        // the load in MEM did not hit: it is replayed
   input  logic        replay_hold,    // the cache is still filling: delay the re-fetch of a replayed load
+`ifdef GB_UBIRQ
+  input  logic        ub_pend,        // (GB-432) the word of a replayed uncached load is waiting for it
+`endif
   // data write / maintenance, presented in MEM
   output logic        dw_req,
   output logic [31:0] dw_addr,
@@ -267,7 +270,14 @@ module sh4_core
   (* dont_touch = "true", keep = "true" *) logic [15:0] dq_ir_s;
   (* dont_touch = "true", keep = "true" *) logic [2:0]  dstep_s;
   sh4_decode dec   (.ir(d_ir),    .pc(d_pc), .big_endian(be_m), .up(dp), .seq_step(dec_step), .us(),    .seq_last(),    .rel(d_rel));
+`ifdef GB_FDEC
+  // GB_FDEC (GB-433): the FP unit's view of the entry being decoded (its serial-issue lookup, sr_q) takes the plain decode from this decoder too: the
+  // opcode register beside the FP unit, not DQ's (dq_ir -> dp -> the lookup was a worst path of builds b53 and b54). The values are the same ones.
+  uop_t dpf;
+  sh4_decode dec_s (.ir(dq_ir_s), .pc(d_pc), .big_endian(be_m), .up(dpf), .seq_step(dstep_s),  .us(dsu), .seq_last(dsl), .rel());
+`else
   sh4_decode dec_s (.ir(dq_ir_s), .pc(d_pc), .big_endian(be_m), .up(),   .seq_step(dstep_s),  .us(dsu), .seq_last(dsl), .rel());
+`endif
 `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst_any && dq_v && (dq_ir_s != d_ir || dstep_s != dec_step)) $error("sh4_core: the sequence decoder's opcode or step is not DQ's");
 `endif
@@ -339,6 +349,18 @@ module sh4_core
   ibe_t        d_ent, d_entp, d_ents;
   assign d_entp = mk_ent(dp,  bk, fpscr_o[19]);
   assign d_ents = mk_ent(dsu, bk, fpscr_o[19]);
+`ifdef GB_FDEC
+  ibe_t        d_entf;
+  wire [15:0]  d_irf = dq_ir_s;
+  assign d_entf = d_seq ? d_ents : mk_ent(dpf, bk, fpscr_o[19]);
+ `ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && dq_v && {d_entf.fc, d_entf.f_rn, d_entf.f_rm, d_entf.f_r0, d_entf.f_wn, d_entf.f_wu, d_entf.f_vx, d_entf.u.fn[0], d_entf.u.fm[0]}
+                                              != {d_ent.fc, d_ent.f_rn, d_ent.f_rm, d_ent.f_r0, d_ent.f_wn, d_ent.f_wu, d_ent.f_vx, d_ent.u.fn[0], d_ent.u.fm[0]}) $error("sh4_core: GB_FDEC's FP fields are not the entry's");
+ `endif
+`else
+  wire ibe_t   d_entf = d_ent;
+  wire [15:0]  d_irf = d_ir;
+`endif
   always_comb begin
     d_ent = d_seq ? d_ents : d_entp;
     d_ent.srw = d_ent.srw & ~dp.br;                       // (the delay slot of RTE must still be decoded)
@@ -809,13 +831,13 @@ module sh4_core
 `endif
 `ifdef FPU_HZQ
 `ifdef FP_DNT
-               .n_cmp((d_ent.fc == 3'd2) & ~d_ent.f_wn & ~d_ent.f_wu),
-               .n_sc(d_ent.fc == 3'd2 || d_ent.fc == 3'd3 || d_ent.fc == 3'd5), .n_vx(d_ent.f_vx),
+               .n_cmp((d_entf.fc == 3'd2) & ~d_entf.f_wn & ~d_entf.f_wu),
+               .n_sc(d_entf.fc == 3'd2 || d_entf.fc == 3'd3 || d_entf.fc == 3'd5), .n_vx(d_entf.f_vx),
 `endif
-               .n_take(dec_take_nx), .i_v(ib0.v), .n_rn(d_ent.f_rn), .n_rm(d_ent.f_rm), .n_r0(d_ent.f_r0), .n_wn(d_ent.f_wn),
+               .n_take(dec_take_nx), .i_v(ib0.v), .n_rn(d_entf.f_rn), .n_rm(d_entf.f_rm), .n_r0(d_entf.f_r0), .n_wn(d_entf.f_wn),
                // the register numbers of the entry from the opcode's bits (bits 4:1 and the bank bit of a sequence's DRn / XDn), only bit 0 (the step's half) from the decode: it is the last select of the lookup
-               .n_fn({d_seq & d_ir[8], d_ir[11:9], d_ent.u.fn[0]}),
-               .n_fm({d_seq & d_ir[4], (~d_seq & (d_ir[3:0] == 4'hD) && (d_ir[7:4] == 4'h1 || d_ir[7:4] == 4'h3 || d_ir[7:4] == 4'hB)) ? d_ir[11:9] : d_ir[7:5], d_ent.u.fm[0]}),
+               .n_fn({d_seq & d_irf[8], d_irf[11:9], d_entf.u.fn[0]}),
+               .n_fm({d_seq & d_irf[4], (~d_seq & (d_irf[3:0] == 4'hD) && (d_irf[7:4] == 4'h1 || d_irf[7:4] == 4'h3 || d_irf[7:4] == 4'hB)) ? d_irf[11:9] : d_irf[7:5], d_entf.u.fm[0]}),
 `endif
                .i_fn(ib0.u.fn), .i_fm(ib0.u.fm), .i_iss(`FPG(iss & ~ib0_ex)), .hz(fpu_hz), .dbg_hz(fpu_dbg_hz), .i_ri(sh4_fp_pkg::fp_ri(ib0.frf[0], ib0.frf[1], ib0.frf[2], ib0.f_mac, ib0.u.fn, ib0.u.fm, ib0.u.fvn)),
                .st_data(fpu_st_data), .ld_v(`FPL(fpu_ld_v)), .ld_fn(fpu_ld_fn), .ld_data(ld_w),
@@ -1093,7 +1115,15 @@ module sh4_core
 `ifdef GB_IRQBL
   // not across an exception's start: irq_ok of the cycles up to x_fire still has the SR.BL (and the mask) of before it, and an interrupt taken on it at the
   // handler's first instruction overwrites SPC / SSR (the handler then returns to itself for ever: Hydro Thunder, ECW, Samba de Amigo)
+`ifdef GB_UBIRQ
+  // (GB-432) nor between an uncached read and the load it was made for: the load is replayed once the word is there (rp_wait ends), and an interrupt
+  // taken before it comes round again forgets the word (x_flush), so that the load reads the location a second time after the handler. A register that
+  // a read changes loses a value: the GD-ROM's data register, read by the BIOS a word at a time (a CD_READ without DMA), lost a word a frame or so, and
+  // a file of hundreds of sectors came out shifted (Toy Commander's textures; Evil Dead, Quake III, Mat Hoffman load the same way).
+  always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any & ~x_busy & ~x_start & ~ub_pend;
+`else
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any & ~x_busy & ~x_start;
+`endif
 `else
   always_ff @(posedge clk) irq_ok_r <= irq_ok & ~rst_any;
 `endif
@@ -1167,11 +1197,33 @@ module sh4_core
   // fe_fast_a: fe_fast but for the exception's start (x_start: late, from MEM): the address and tag the fetch port shows are chosen without it
   // (m.v -> take -> x_start -> fe_fast -> the I-cache's index was a worst path of the area-technique fits); in the clock x_start is high no
   // request goes out (one would be stale anyway: the flush starts), so a fetch never carries an address its request did not choose
+`ifdef GB_TGTA
+  // (GB-432, timing; no change of behaviour) tgt_fa: tgt_f as it is whenever fe_fast_a can be high (fe_fast_a has ~x_fire and ~rp_v in it, rp_fe is
+  // constant 0): only four legs are left (rr_e_v, rr_i_v, then fe_qg's rr_q_v, else fe_dg's rr_id_tgt). With tgt_f itself the I-cache's index hung on
+  // the exception's vector (x_kind, VBR's two sums) and on rp_v through the fault test: paths that cannot be taken, real to the tools.
+  logic [31:0] tgt_fa; logic [4:0] tgt_hxa;
+  assign tgt_fa  = rr_e_v ? rr_e_tgt : rr_i_v ? e.va : rr_q_v ? rr_q_tgt : rr_id_tgt;
+  assign tgt_hxa = rr_e_v ? hx(rr_e_tgt) : rr_i_v ? hx(e.va) : rr_q_v ? hx(rr_q_tgt) : hx(rr_id_tgt);
+  wire   tgt_fault_a = tgt_fa[0] | (~sr_md & tgt_fa[31]);
+  assign fe_fast_a = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~tgt_fault_a;
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && fe_fast_a != ((rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~tgt_fault)) begin $display("TGTA MISMATCH fault"); $finish; end
+`endif
+`else
   assign fe_fast_a = (rr_e_v | rr_i_v | fe_dg | fe_qg) & ~x_fire & ~rp_v & ~x_busy & ~tgt_fault;
+`endif
   assign fe_fast   = fe_fast_a & ~x_start;
   assign if_req    = fe_fast | (~f_halt & credit & ~iaerr_seq & ~rp_fe & ~x_start);
+`ifdef GB_TGTA
+`ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && fe_fast_a && (tgt_fa != tgt_f || tgt_hxa != tgt_hx)) begin $display("TGTA MISMATCH %h %h %h %h", tgt_fa, tgt_f, tgt_hxa, tgt_hx); $finish; end
+`endif
+  assign if_addr   = fe_fast_a ? {tgt_fa[31:3], 3'b000} : {fa, 3'b000};
+  assign if_hx     = fe_fast_a ? tgt_hxa : hx({fa, 3'b000});
+`else
   assign if_addr   = fe_fast_a ? {tgt_f[31:3], 3'b000} : {fa, 3'b000};
   assign if_hx     = fe_fast_a ? tgt_hx : hx({fa, 3'b000});
+`endif
 `ifdef VERILATOR
   always_ff @(posedge clk) if (rst_n && if_hx != hx(if_addr)) $error("sh4_core: if_hx disagrees with if_addr");
 `endif
@@ -1205,7 +1257,11 @@ module sh4_core
   // the tag: {slot window, hit, branch position, delay slot, offset}; the slot window keeps only its first halfword and hops
   wire [7:0] if_tag6 = BTBE ? (bt_sp_v ? {1'b0, 1'b1, 1'b1, 2'b00, 1'b0, 2'b00} : {bt_str, 1'b0, bt_use, bt_pos, bt_dly, f_off}) : {6'b000000, f_off};
   wire [TGW-1:0] if_tag_s = if_tag6[TGW-1:0];
+`ifdef GB_TGTA
+  assign if_tag    = fe_fast_a ? {{(TGW-2){1'b0}}, tgt_fa[2:1]} : if_tag_s;
+`else
   assign if_tag    = fe_fast_a ? {{(TGW-2){1'b0}}, tgt_f[2:1]} : if_tag_s;
+`endif
   assign resp_ok   = if_rvalid & (f_stale == 3'd0) & ~x_start;
   assign off_r     = {1'b0, if_rtag[1:0]};
   wire [7:0]  rt6    = 8'(if_rtag);

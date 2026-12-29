@@ -15,6 +15,9 @@ module sh4_top #(
   input  logic        rst_n,
   input  logic        man_rst_n,
   input  logic        oc_inv,                // a pulse: invalidate the whole operand cache and the instruction cache (a DMA has written the RAM: code loaded from the disc)
+  input  logic        xw_v,           // GB_XINV (GB-433): a write to main RAM was taken by the memory (any writer); xw_b: not the CPU's own
+  input  logic        xw_b,
+  input  logic [23:5] xw_a,           // its line
   input  logic        big_endian,
   // interrupts
   input  logic        irq_req,
@@ -69,6 +72,9 @@ module sh4_top #(
   logic        if_req, if_ready, if_rvalid; logic [31:0] if_addr; logic [4:0] if_hx; logic [TGW-1:0] if_tag, if_rtag; logic [63:0] if_rdata;
   logic        dr_regpg;
   logic        dr_req, dr_st, dr_mv, dr_done, dr_xflush, dr_miss, replay_hold; logic [31:0] dr_addr, dr_data;
+`ifdef GB_UBIRQ
+  logic        dr_ubp;
+`endif
 `ifdef GB_EAT
   logic [35:0] dr_ixt;
 `endif
@@ -86,6 +92,9 @@ module sh4_top #(
   sh4_core #(.FPU(FPU), .FIPR_SER(FIPR_SER), .HXL(HXL), .BTBE(BTBE), .BTB_IB(BTB_IB), .TGW(TGW)) core (.clk, .rst_n, .man_rst_n, .big_endian,
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag, .btb_inv(ici_pulse | oc_inv),
     .dr_req, .dr_st, .dr_addr, .dr_size, .dr_regpg, .dr_mv, .dr_done, .dr_xflush, .dr_data, .dr_miss, .replay_hold,
+`ifdef GB_UBIRQ
+    .ub_pend(dr_ubp),
+`endif
 `ifdef GB_EAT
     .dr_ixt,
 `endif
@@ -111,12 +120,15 @@ module sh4_top #(
   // ---- caches
   logic d_rd_req, d_rd_burst, d_rd_pf, d_rd_ready, d_rd_valid, d_rd_last; logic [28:0] d_rd_addr;
   logic i_rd_req, i_rd_burst, i_rd_ready, i_rd_valid, i_rd_last; logic [28:0] i_rd_addr;
-  sh4_dcache dc (.clk, .rst, .oc_inv,
+  sh4_dcache dc (.clk, .rst, .oc_inv, .xw_v, .xw_b, .xw_a,
     .e_req(dr_req), .e_st(dr_st), .e_addr(dr_addr), .e_regpg(dr_regpg),
 `ifdef GB_EAT
     .e_ixt(dr_ixt),
 `endif
     .m_mv(dr_mv), .m_done(dr_done), .m_last(c_ret_n[0]), .x_flush(dr_xflush), .m_rdata(dr_data), .m_miss(dr_miss), .hold(replay_hold),
+`ifdef GB_UBIRQ
+    .ub_pend(dr_ubp),
+`endif
     .w_req(dw_req), .w_addr(dw_addr), .w_data(dw_data), .w_be(dw_be), .w_op(dw_op), .w_full(dw_full), .sq_busy(dw_sqbusy), .sq_bsel(dw_sqsel),
     .creg_we, .creg_re, .creg_addr, .creg_wdata, .creg_rdata, .ccr_ice, .ici_pulse,
     .rd_req(d_rd_req), .rd_addr(d_rd_addr), .rd_burst(d_rd_burst), .rd_pf(d_rd_pf), .rd_ready(d_rd_ready),
@@ -142,7 +154,7 @@ module sh4_top #(
   localparam int IC_WAYS = 1;
 `endif
   sh4_icache #(.IWAYS(IC_WAYS), .ISETB(IC_SETB), .IHASH(IC_HASH), .TGW(TGW)) ic (               // (experiment) direct mapped, 1024 sets = 32 KiB
-    .clk, .rst, .ice(ccr_ice), .ici(ici_pulse | oc_inv),
+    .clk, .rst, .ice(ccr_ice), .ici(ici_pulse | oc_inv), .xw_v, .xw_b, .xw_a,
     .if_req, .if_addr, .if_hx, .if_tag, .if_ready, .if_rvalid, .if_rdata, .if_rtag,
     .rd_req(i_rd_req), .rd_addr(i_rd_addr), .rd_burst(i_rd_burst), .rd_ready(i_rd_ready),
     .rd_valid(i_rd_valid), .rd_data, .rd_last(i_rd_last));

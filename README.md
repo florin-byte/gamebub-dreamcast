@@ -58,6 +58,10 @@ Tested on my rev2 console, from CHD images. The list will grow.
 | Hydro Thunder | runs |
 | ECW Hardcore Revolution | runs |
 | Samba de Amigo | runs |
+| Toy Commander | runs |
+| Quake III Arena | runs |
+| Mat Hoffman's Pro BMX | runs |
+| Evil Dead - Hail to the King | runs from a .cue image; from a .chd it leaves to the BIOS menu, the firmware reads the disc too slowly for it |
 
 The games in this list do not run at full speed all the time, but to my eye they are playable on the console. I
 say that without knowing how the real console felt: I do not have one.

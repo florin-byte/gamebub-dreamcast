@@ -38,8 +38,14 @@ end
 always_ff @(posedge wclk) if (w_en) mem[wptr[AW-1:0]] <= w_data;
 // read side
 logic [AW:0] rptr, rptr_g, wptr_g_r1, wptr_g_r2;
+`ifdef GB_AFR
+logic [AW:0] wptr_b_r3;                    // (GB-432, timing) the write pointer in binary, a register: the Gray -> binary chain was in front of r_empty -> r_en -> the RAM's address
+`endif
 wire  [AW:0] rptr_n = rptr + (r_en && !r_empty);
 always_ff @(posedge rclk) begin
+`ifdef GB_AFR
+    if (rrst) wptr_b_r3 <= 0; else wptr_b_r3 <= b(wptr_g_r2);      // (a word is readable a read clock later; nothing else changes)
+`endif
     if (rrst) begin rptr <= 0; rptr_g <= 0; wptr_g_r1 <= 0; wptr_g_r2 <= 0; end
     else begin
         rptr <= rptr_n;
@@ -48,6 +54,10 @@ always_ff @(posedge rclk) begin
     end
 end
 always_ff @(posedge rclk) r_data <= mem[rptr_n[AW-1:0]];
+`ifdef GB_AFR
+assign r_empty = rptr == wptr_b_r3;
+`else
 assign r_empty = rptr == b(wptr_g_r2);
+`endif
 endmodule
 `default_nettype wire

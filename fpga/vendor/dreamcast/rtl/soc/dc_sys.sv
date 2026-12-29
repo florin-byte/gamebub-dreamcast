@@ -154,7 +154,8 @@ module dc_sys #(
     logic [23:3] mp_rd_addr, mp_wr_addr;
     logic [63:0] mp_wr_data;
     logic [7:0]  mp_wr_be;
-    logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2;
+    logic        g1_irq_cmd, g1_irq_dma, pvr_end, g2_end, dmte2, g1_pio_end;
+    logic        xw_v, xw_b; logic [23:5] xw_a;          // GB_XINV: the main-RAM writes the memory takes, for the CPU's caches
     logic        pe_out, pe_act, pe_on, pe_quiet, pe_rfb;               // PV_EARLY (dc_dma <-> dc_top)
     logic [4:0]  pe_le;
     logic [1:0]  pe_fv;
@@ -244,7 +245,7 @@ module dc_sys #(
 `endif
         .x_irq_req(oc_irq_req), .x_irq_lvl(oc_irq_lvl), .x_irq_code(oc_irq_code),
         .sb_nrm_in({2'd0, pvr_end, 3'd0, g2_end, g1_irq_dma, 1'b0, mp_irq, 12'd0}),       // bits 19: PVR DMA end, 15: G2 DMA end, 14: GD-DMA end, 12: Maple DMA end
-        .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in,
+        .sb_ext_in({3'd0, g1_irq_cmd}), .sb_err_in(32'd0), .nmi_in, .pio_inv(g1_pio_end), .xw_v, .xw_b, .xw_a,
         .snd_req, .snd_we, .snd_be, .snd_addr, .snd_wdata, .snd_ack, .snd_rdata,
         .cd_l, .cd_r,
 `ifdef CDDA
@@ -558,7 +559,7 @@ module dc_sys #(
     assign dm_s_ack   = tp_s_ack && !gs_busy;
 `endif
     dc_g1 u_g1 (.clk, .rst, .p_sel(pbw_v && pbw_h && pbw_a[15:12] == 4'h7), .p_we(1'b1), .p_rdone(pb_rdone && pbr_h && pbr_a[15:12] == 4'h7), .p_addr(pbw_a[11:2]), .p_raddr(pbr_h && pbr_a[15:12] == 4'h7 ? pbr_a[11:2] : 10'h3FF), .p_be(pb_be), .p_wdata(pb_wdata),
-        .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma),
+        .p_rdata(g1_rdata), .p_hit(g1_hit), .irq_cmd(g1_irq_cmd), .irq_dma(g1_irq_dma), .pio_end(g1_pio_end),
         .m_rd_req(g1_rd_req), .m_rd_main(g1_rd_main), .m_rd_addr(g1_rd_addr), .m_rd_ready(mrd_ready[2]), .m_rd_valid(mrd_valid[2]), .m_rd_data(bm_rd_data),
 `ifdef GB_GDSND
         .m_wr_req(g1_wr_req), .m_wr_addr(g1_wr_addr), .m_wr_data(g1_wr_data), .m_wr_ready(g1_wr_snd ? g1s_rdy : mwr_ready[2]), .m_wr_snd(g1_wr_snd),
@@ -679,6 +680,16 @@ module dc_sys #(
         .b_wr_req, .b_wr_main, .b_wr_addr, .b_wr_data, .b_wr_be, .b_wr_ready,
         .pad_a, .pad_ba, .pad_ras_n, .pad_cas_n, .pad_we_n, .pad_cke, .pad_dqm, .pad_dq_o, .pad_dq_oe, .pad_dq_i);
 
+`ifdef GB_XINV
+    // (the memory takes one write a clock; a read taken after it is served after it, so the caches see the write before any line read later)
+    always_ff @(posedge clk) begin
+        xw_v <= (ram_wr_req && ram_wr_ready) || (b_wr_req && b_wr_main && b_wr_ready);
+        xw_b <= !(ram_wr_req && ram_wr_ready);
+        xw_a <= (ram_wr_req && ram_wr_ready) ? ram_wr_addr[23:5] : b_wr_addr[23:5];
+    end
+`else
+    assign xw_v = 1'b0; assign xw_b = 1'b0; assign xw_a = '0;
+`endif
     assign dbg_h = g1_h;
 endmodule
 `default_nettype wire

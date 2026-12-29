@@ -103,6 +103,9 @@ module dc_top #(
     input  logic        ext_wr_ready,
     // ---- interrupts of the blocks not built: ISTNRM events (pulses; OR-ed with the GPU's), ISTEXT lines, ISTERR events
     input  logic [21:0] sb_nrm_in,
+    input  logic        xw_v, xw_b,                    // GB_XINV: a write to main RAM taken by the memory (xw_b: not through this block's queue), its line
+    input  logic [23:5] xw_a,
+    input  logic        pio_inv,                       // GB_PIOINV (GB-433): a sector read without DMA is over; both caches are emptied as after a GD-DMA
     input  logic [3:0]  sb_ext_in,
     input  logic [31:0] sb_err_in,
     input  logic        nmi_in,
@@ -213,7 +216,7 @@ module dc_top #(
     // (the CPU as a mapped netlist synthesized on its own with the balanced technique (tools/cpu_vqm.sh: FPU 1, FIPR_SER 1, OBS 0): the rest of the
     //  design may then use the area technique, which the Lite edition applies only to a whole design)
     sh4_cpu u_cpu (
-        .clk(clk), .rst_n(rsync[1]), .man_rst_n(mrst_q), .oc_inv(sb_nrm_in[14]),
+        .clk(clk), .rst_n(rsync[1]), .man_rst_n(mrst_q), .oc_inv(sb_nrm_in[14] | pio_inv),
         .irq_req(irq_req), .irq_lvl(irq_lvl), .irq_code(irq_code), .nmi_req(nmi_q), .irq_ack(irq_ack), .irq_ack_nmi(irq_ack_nmi), .sleeping(sleeping),
         .rd_req(rd_req), .rd_addr(rd_addr), .rd_addr_d(rd_addr_d), .rd_addr_i(rd_addr_i), .rd_burst_d(rd_burst_d), .rd_burst_i(rd_burst_i), .rd_pick_d(rd_pick_d),
         .rd_burst(rd_burst), .rd_ready(rd_ready), .rd_valid(rd_valid), .rd_data(rd_data), .rd_last(rd_last),
@@ -227,7 +230,7 @@ module dc_top #(
 `endif
 `else
     sh4_top #(.FPU(FPU), .FIPR_SER(FIPR_SER), .OBS(OBS)) u_cpu (
-        .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14]),
+        .clk, .rst_n(rsync[1]), .man_rst_n(mrst_q), .big_endian(1'b0), .oc_inv(sb_nrm_in[14] | pio_inv), .xw_v, .xw_b, .xw_a,
         .irq_req, .irq_lvl, .irq_code, .nmi_req(nmi_q), .nmi_bl_en(1'b0), .irq_ack, .irq_ack_nmi, .sleeping,
         .rd_req, .rd_addr, .rd_addr_d, .rd_addr_i, .rd_burst_d, .rd_burst_i, .rd_pick_d, .rd_burst, .rd_ready, .rd_valid, .rd_data, .rd_last,
         .wr_req, .wr_addr, .wr_data, .wr_be, .wr_burst, .wr_last, .wr_ready,
@@ -587,7 +590,23 @@ module dc_top #(
     assign dfr    = ear || pv_eon || rf_n != 5'd0;
     assign divert = h_v && h.t1[T_PVR] && dfr && !wr_ex({h.a[12:3], h_hi});
     assign f_ap   = rf_n != 5'd0 && !ear && !pv_eon && ta_empty && !rd_uses_reg && !(h_v && h.t1[T_PVR] && !divert) && !rh_f;
+`ifdef GB_RFH
+    // GB_RFH (GB-433): the queue's head from registers (rf_rp -> the RAM's read -> the register address mux -> the palette RAMs' address was the worst
+    // path of build b53). The registers hold rf_a / rf_d [rf_rp] in every clock: they follow the read pointer and a write to the entry it will name.
+    logic [10:0] rfh_a; logic [31:0] rfh_d;
+    wire  [3:0]  rf_rp1 = rf_rp + 4'd1;
+    wire  [3:0]  rf_rpn = f_ap ? rf_rp1 : rf_rp;
+    always_ff @(posedge clk) begin
+        if (divert && rf_wp == rf_rpn) begin rfh_a <= {h.a[12:3], h_hi}; rfh_d <= h_word; end
+        else begin rfh_a <= f_ap ? rf_a[rf_rp1] : rf_a[rf_rp]; rfh_d <= f_ap ? rf_d[rf_rp1] : rf_d[rf_rp]; end
+    end
+    assign rf_ah  = rfh_a; assign rf_dh = rfh_d;
+ `ifdef VERILATOR
+    always_ff @(posedge clk) if (rf_n != 5'd0 && (rfh_a != rf_a[rf_rp] || rfh_d != rf_d[rf_rp])) $error("dc_top: GB_RFH head differs from the queue's");
+ `endif
+`else
     assign rf_ah  = rf_a[rf_rp]; assign rf_dh = rf_d[rf_rp];
+`endif
 `ifdef GB_RHOLD
     assign rh_fa  = rf_ah; assign rh_fw = rf_n != 5'd0;
 `endif

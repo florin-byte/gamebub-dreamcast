@@ -32,6 +32,7 @@ module dc_g1 (
     // interrupts
     output logic        irq_cmd,                // ISTEXT bit 0 (a level)
     output logic        irq_dma,                // ISTNRM bit 14 (a pulse)
+    output logic        pio_end,                // GB_PIOINV: a pulse, a sector read without DMA has given its last word (the BIOS stored the sectors by P2)
     // the aux space (reads) and the main RAM (DMA writes), through dc_bmux masters
     output logic        m_rd_req,
     output logic        m_rd_main,                   // the read goes to the main RAM (the read-back probe, tied to 0); else the disc ring (aux)
@@ -288,7 +289,7 @@ module dc_g1 (
     end
 
     always_ff @(posedge clk) begin
-        disc_req <= 1'b0; irq_dma <= 1'b0; br_go <= 1'b0;
+        disc_req <= 1'b0; irq_dma <= 1'b0; br_go <= 1'b0; pio_end <= 1'b0;
         // ---- the backing-store read (the FIFO fill takes br_q's words by index, bw)
         br_v <= 1'b0;
         if (br_go) begin m_rd_req <= 1'b1; br_busy <= 1'b1; end
@@ -461,6 +462,9 @@ module dc_g1 (
                 nw <= 1'b0;
                 if (scnt == 16'd0) begin
                     if (dflag) begin dma_busy <= 1'b0; dma_go <= 1'b0; irq_dma <= 1'b1; end
+`ifdef GB_PIOINV
+                    else pio_end <= 1'b1;
+`endif
                     finish(8'd0);
                 end
                 else if (inw_q) begin
