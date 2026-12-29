@@ -4,16 +4,18 @@ This is a Sega Dreamcast core for the [Game Bub](https://github.com/elipsitz/gam
 [pocket-dreamcast](https://github.com/tortugaveloz/pocket-dreamcast), the Dreamcast core
 [tortugaveloz](https://github.com/tortugaveloz) wrote for the Analogue Pocket, ported to Eli's Game Bub framework.
 
-I want to be honest about what this is. It is an early release. The console starts, GD-ROM games load from the SD
-card, there is picture, sound and saves to the memory card, and the games listed in
-[What works and what does not](#what-works-and-what-does-not) run on my console. It is not full speed everywhere:
-the Dreamcast is a very big machine for this FPGA. Heavy 3D scenes drop frames, films do not play at their full rate
-and their sound stutters. You will meet games that do not start and graphics that are wrong.
+It plays commercial Dreamcast games from GD-ROM images on the SD card, with 3D graphics, sound, saves to a memory
+card and the console's clock. Twenty-nine games have been played on my rev2 console so far; they are listed in
+[What works and what does not](#what-works-and-what-does-not), together with what is still missing.
+
+The Dreamcast is a large machine for this FPGA, so the core is not at full speed everywhere: heavy 3D scenes drop
+frames, and films play below their full rate with stuttering sound. Not every game starts yet, and some show
+wrong graphics.
 
 The core runs at 150 MHz here (on the Pocket it runs at 100 MHz).
 
-**It is built for rev2 and rev4.** I only have rev2 consoles. The rev4 build has not been run on a console by
-anyone yet: if you try it, tell me what you see.
+**It is built for rev2 and rev4.** I only have rev2 consoles, and nobody has run the rev4 build on a console
+yet. If you try it, tell me what you see.
 
 **Which firmware you need depends on the board and on the files next to the bitstream** (`metadata/`):
 
@@ -68,11 +70,11 @@ say that without knowing how the real console felt: I do not have one.
 
 ### CHD is not right for every game
 
-The CHD format is supported, and most of the games above were tested from CHD. But a CHD is compressed, and the
-console's ESP32-S3 has to decompress it while the game reads. That is slower than the drive of the real console,
-and a game that sets itself a time limit for a disc read can run out of it.
+CHD works, and most of the games above were tested from CHD. But a CHD is compressed, and the console's ESP32-S3
+has to decompress it while the game reads. That is slower than the drive of a real Dreamcast, and a game that
+gives its disc reads a time limit can run out of it.
 
-Read speeds, the console's own measured on my rev2 with the firmware as it is now:
+How fast the disc is read (the two Game Bub rows are measured on my rev2 with the current firmware):
 
 | Source | Speed |
 | --- | --- |
@@ -80,21 +82,21 @@ Read speeds, the console's own measured on my rev2 with the firmware as it is no
 | `.cue` with `.bin` files | up to about 1.2 MB/s |
 | `.chd` | about 0.44 MB/s |
 
-For each CHD hunk (8 sectors) the firmware spends about 23 ms decompressing, 8 ms reading the card, 5 ms rebuilding
-and checking the sectors' error-correction bytes, which a CHD does not store, and 10 ms sending the data to the FPGA.
-Without the CHD the limit is the link to the FPGA, about 1.9 MB/s.
+A CHD stores the disc in pieces of 8 sectors. For each piece the firmware needs 23 ms to decompress it, 8 ms to
+read it from the card, 5 ms to rebuild and check the sectors' error-correction bytes (a CHD does not store them)
+and 10 ms to send it to the FPGA. Without the CHD only the link to the FPGA is left, good for 1.9 MB/s.
 
-Evil Dead - Hail to the King is the game I found this with. It gives every file read 8 seconds (480 frames) and
-leaves to the BIOS menu when the time is up. Its largest file is 5.9 MB, so it needs more than about 740 KB/s.
+I found this with Evil Dead - Hail to the King. It gives every file read 8 seconds and goes back to the BIOS menu
+when the time is up. Its largest file is 5.9 MB, so it needs more than 740 KB/s.
 
-If a game leaves to the BIOS menu or stops while it loads from a `.chd`, try it uncompressed: extract the image
-with `chdman extractcd` to a `.cue` with its `.bin` files and start the `.cue`. The image takes more room on the
-card. Faster CHD reading is work for the firmware, not for the core.
+If a game goes back to the BIOS menu or stops while it loads from a `.chd`, try it uncompressed: extract the image
+with `chdman extractcd` to a `.cue` with its `.bin` files and start the `.cue`. It takes more room on the card.
+Reading CHDs faster is a job for the firmware, not for the core.
 
 ### Frame rates
 
-Measured on my console with counters in the core (pictures the game finishes per second, while playing), on a test
-build of 23 December; the core's drawing got faster after that and I have not measured again. The last column is
+Measured on my console with counters in the core (pictures the game finishes per second, while playing). The
+numbers are from an early test build; the core draws faster now and I have not measured again. The last column is
 what the game does on a real Dreamcast, where I found it written down; I could not check it myself.
 
 | Game | Here | Real console |
@@ -119,11 +121,8 @@ What does not work or is not right yet:
 - **Speed.** The CPU and the graphics chip do not keep up with the original console in heavy scenes, and frames
   are dropped.
 - **Films** (Sofdec) play, but not at their full rate, and their sound stutters.
-- **A black screen when a film is interrupted** with Start has been seen now and then. Starting the core again
-  gets past it.
-- **Small green dots** in vertical lines were seen in some of my test builds and not in others. The current source keeps
-  the registers of the picture memory next to the FPGA's pins; the first build with that change has no dots. I will
-  know it is gone for good after a few more builds.
+- **The picture is drawn at 320x240**, half of the Dreamcast's 640x480 in each direction.
+- **Some games need a `.cue` image**, see [CHD is not right for every game](#chd-is-not-right-for-every-game).
 - One controller, one memory card. No VMU screen, no rumble, no modem, no light gun.
 - No save states.
 
@@ -206,8 +205,8 @@ one you picked. That is why, on the official firmware, the game is a raw image p
 core is the same: it asks for the table, and where the firmware does not know the request it goes on with the table
 that was loaded.
 
-With my firmware the core also writes a small log, `dc_diag.txt`, next to its files (frame counts, disc reads). If
-something goes wrong, send it to me with the report.
+With my firmware the core also writes a small log, `dc_diag.txt`, in the root of the card (frame counts, disc
+reads). If something goes wrong, send it to me with the report.
 
 ## Build
 
@@ -224,13 +223,10 @@ them:
 vivado -mode batch -source scripts/rev2/vivado_direct_build.tcl -tclargs dist/vivado/dreamcast-gamebub_rev2 out dreamcast
 ```
 
-For rev4 use `--target gamebub_rev4`. With `set_param general.maxThreads 8` a build takes about 30 minutes. The
-results of my builds from these sources:
-
-| | setup slack | hold slack | block RAMs |
-| --- | --- | --- | --- |
-| rev2 | +0.002 ns | +0.036 ns | 124 of 135 |
-| rev4 | +0.010 ns | +0.036 ns | 127 of 135 |
+For rev4 use `--target gamebub_rev4`. With `set_param general.maxThreads 8` a build takes 35 to 40 minutes. My
+rev2 build from these sources closed timing with +0.002 ns of setup slack and +0.014 ns of hold slack, and uses
+127.5 of the 135 block RAMs. I have not built rev4 again from the current sources; my last rev4 build, from older
+ones, closed with +0.010 ns and 127 block RAMs.
 
 The margin is small, so a different Vivado version may need another try.
 
