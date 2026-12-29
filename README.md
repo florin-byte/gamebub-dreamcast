@@ -61,10 +61,35 @@ Tested on my rev2 console, from CHD images. The list will grow.
 | Toy Commander | runs |
 | Quake III Arena | runs |
 | Mat Hoffman's Pro BMX | runs |
-| Evil Dead - Hail to the King | runs from a .cue image; from a .chd it leaves to the BIOS menu, the firmware reads the disc too slowly for it |
+| Evil Dead - Hail to the King | runs from a `.cue` image, not from a `.chd` (see below) |
 
 The games in this list do not run at full speed all the time, but to my eye they are playable on the console. I
 say that without knowing how the real console felt: I do not have one.
+
+### CHD is not right for every game
+
+The CHD format is supported, and most of the games above were tested from CHD. But a CHD is compressed, and the
+console's ESP32-S3 has to decompress it while the game reads. That is slower than the drive of the real console,
+and a game that sets itself a time limit for a disc read can run out of it.
+
+Read speeds, the console's own measured on my rev2 with the firmware as it is now:
+
+| Source | Speed |
+| --- | --- |
+| The real GD-ROM drive (from what I found online, not measured) | about 1.2 to 1.8 MB/s |
+| `.cue` with `.bin` files | up to about 1.2 MB/s |
+| `.chd` | about 0.44 MB/s |
+
+For each CHD hunk (8 sectors) the firmware spends about 23 ms decompressing, 8 ms reading the card, 5 ms rebuilding
+and checking the sectors' error-correction bytes, which a CHD does not store, and 10 ms sending the data to the FPGA.
+Without the CHD the limit is the link to the FPGA, about 1.9 MB/s.
+
+Evil Dead - Hail to the King is the game I found this with. It gives every file read 8 seconds (480 frames) and
+leaves to the BIOS menu when the time is up. Its largest file is 5.9 MB, so it needs more than about 740 KB/s.
+
+If a game leaves to the BIOS menu or stops while it loads from a `.chd`, try it uncompressed: extract the image
+with `chdman extractcd` to a `.cue` with its `.bin` files and start the `.cue`. The image takes more room on the
+card. Faster CHD reading is work for the firmware, not for the core.
 
 ### Frame rates
 
