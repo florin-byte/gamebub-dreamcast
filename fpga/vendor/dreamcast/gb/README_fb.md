@@ -1,4 +1,4 @@
-# Dreamcast SRAM video adapter (GB-419b)
+# Dreamcast SRAM video adapter
 
 `dc_gb_fb.sv` is standalone; no vendor primitives or other RTL dependencies.
 It captures the core's 15 kHz, 13.5 MHz pixel-enable stream in the 150 MHz
@@ -15,8 +15,8 @@ RGB888 is truncated to RGB565 and expanded by bit replication when read.
   paces completed fields. It is not a full vertical-porch indicator.
 - SRAM names/direction match `SramV0`: `dataDir=1` drives the bus;
   `dataIn` is the external input, without an extra integration register.
-  Two 128K-word banks start at word addresses `0` and `0x20000`; only
-  76800 words in each bank are used. No other SRAM client may share it.
+  Three banks of 76800 words start at word addresses `0`, `76800` and
+  `153600`. No other SRAM client may share it.
 - `display_clk`, `display_rst`, `x`, `y`, `screen_w`, `screen_h`,
   `column_major`, `frame_start` map to `VideoPullV0`. Geometry is latched at
   `frame_start`; the tested geometries are LCD 480x320 (column scan) and
@@ -42,11 +42,14 @@ RGB888 is truncated to RGB565 and expanded by bit replication when read.
 
 ## Ownership, cache and filtering
 
-The producer publishes only a complete 76800-word field, after all writes
-have drained. It freezes that bank until a display `frame_start` acknowledges
-the handover. The old displayed bank then becomes writable. Entire source
-fields are skipped while both banks are owned, or when acknowledgement
-arrives after the next field has already started its visible picture.
+There are three banks: the one the display reads, the one published and not
+yet taken, and the one being written. The producer publishes only a complete
+76800-word field, after all writes have drained. A published bank stays
+untouched until a display `frame_start` takes it; the producer then writes
+the third. A field is dropped (its bank written again) only when the display
+has not taken the previous one in a whole field time. With two banks a field
+was dropped whenever `frame_start` came after the next field's first line,
+about a quarter of them on the console.
 The display can repeat a frame indefinitely without exposing an incomplete
 bank. No source-clock/display-clock frequency relationship is assumed.
 
@@ -104,8 +107,3 @@ bank and verifies source pixel phase, address order, setup/hold, direction,
 WE pulse, and 15 ns read / 7 ns output-enable access. Those are behavioral
 model assumptions, not a measured board timing guarantee. Generated build
 files stay in ignored `sim/build_*` directories.
-
-All delivered files are new; no pre-existing project files were modified.
-The pre-change state is the clean `codex/GB-419b` worktree. There was no
-existing implementation to snapshot. No commit, push, flash or install is
-part of this change.

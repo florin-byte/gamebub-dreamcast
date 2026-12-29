@@ -231,13 +231,29 @@ ones, closed with +0.010 ns and 127 block RAMs.
 The margin is small, so a different Vivado version may need another try.
 
 `fpga/vendor/dreamcast/rtl/` is pocket-dreamcast from commit `53e71eb` with my changes; the configuration is the
-list of macros in `fpga/vendor/dreamcast/gb/macros.txt`, explained in `fpga/vendor/dreamcast/docs/macros.md`. The
-Game Bub side (the host interface, the disc requests, the picture module with its SRAM frame store) is in
-`fpga/vendor/dreamcast/gb/`, with two test benches in `gb/sim/`: `run_fb.sh` for the picture module and `build.sh`
-for the whole core behind its Game Bub boundary (it needs your own BIOS and flash files).
+list of macros in `fpga/vendor/dreamcast/gb/macros.txt`. The Game Bub side (the host interface, the disc requests,
+the picture module with its SRAM frame store) is in `fpga/vendor/dreamcast/gb/`, with two test benches in
+`gb/sim/`: `run_fb.sh` for the picture module and `build.sh` for the whole core behind its Game Bub boundary (it
+needs your own BIOS and flash files).
 
 The firmware sources are in [retrobub-firmware](https://github.com/florin-byte/retrobub-firmware); the `firmware/`
 folder here is not the one the core needs.
+
+## Documentation
+
+In [`fpga/vendor/dreamcast/docs/`](fpga/vendor/dreamcast/docs/):
+
+- [gamebub.md](fpga/vendor/dreamcast/docs/gamebub.md): what is different from the Pocket core, part by part:
+  the clock, the memory, the picture, the disc, the caches.
+- [macros-gamebub.md](fpga/vendor/dreamcast/docs/macros-gamebub.md): every macro this build adds, with what it
+  does and the game it was found with.
+- [fixes.md](fpga/vendor/dreamcast/docs/fixes.md): the defects found in games, each with its symptom, its cause
+  and its repair.
+- [macros.md](fpga/vendor/dreamcast/docs/macros.md): the author's table of his own build options.
+
+The console itself (the CPU, the graphics chip, the sound chip) is documented by its author in
+[pocket-dreamcast/docs](https://github.com/tortugaveloz/pocket-dreamcast/tree/main/docs); `gamebub.md` says which
+of his pages to read for each part.
 
 ## Thanks
 
