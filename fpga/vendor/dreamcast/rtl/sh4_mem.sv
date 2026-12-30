@@ -709,6 +709,11 @@ module sh4_dcache (
             a = m_mv ? ea_m : dm_v ? dm_a : {pf_a, 5'd0};
             ms_a <= a; msb_q <= 8'b00000001 << a[IH:14];
           end
+`ifdef GB_PFIC
+          // GB_PFIC (timing): cleared in every idle clock, not only by the choices below (the prefetch tag's compare -> the choice -> pf_invd was a
+          // worst path of a rev4 build). It is read only in S_RD of a fill beside the core, and each such fill started by clearing it.
+          pf_invd <= 1'b0;
+`endif
           if (oci_pend && !(creg_we && creg_addr == 32'hFF00001C)) begin st <= S_INV; ms_a[IH:5] <= '0; oci_pend <= 1'b0; end
 `ifdef GB_XINV
           else if (xi_n != 3'd0 && !dm_v) begin st <= S_XI; ms_a[IH:5] <= xi_q[xi_rp][IH:5]; msb_q <= 8'b00000001 << xi_q[xi_rp][IH:14]; end   // (a load that misses in this clock is replayed; a queued miss goes first: its dm_drop lasts one clock)

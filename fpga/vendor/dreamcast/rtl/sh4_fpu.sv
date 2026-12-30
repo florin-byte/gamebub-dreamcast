@@ -532,7 +532,7 @@ module sh4_fpu #(
   // so its destination is kept (bg_wi); its result takes the register file's port in a clock no other result does (bg_col: a load, a quick or a
   // pipelined result, a pipelined FCMP's flags), held by the unit until then (ds_hold); its scoreboard entry falls with the write
   logic        bg_v, ds_hold, bg_col; logic [4:0] bg_wi;
-  logic        xv, xv_trv;  logic [1:0] xv_gn, xv_gm;  logic [4:0] xv_age;                    // a FIPR / FTRV in flight (FPU_OV): its vector numbers, the clocks since it issued
+  logic        xv, xv_trv;  logic [1:0] xv_gn, xv_gm;  logic [4:0] xv_age;  logic xv_f;                    // a FIPR / FTRV in flight (FPU_OV): its vector numbers, the clocks since it issued
   assign bg_col = ldw_v | qw_v | p_dv | p_fv | p_mv | p_av | p_lv | start_c;     // (p_mv also to FPUL: the port's mux takes the pipelined branch for it)
   always_comb begin
     case (st)
@@ -683,13 +683,37 @@ module sh4_fpu #(
 `ifdef FP_DNT
                    dn &
 `endif
+`ifdef GB_XVA
+                   (xv_f | (xv_age <= 5'(OVW))) &
+`else
                    (xv_age <= 5'(OVW)) &
+`endif
                    ~((i_phn[4] ^ fr) | (i_phn[3:2] == xv_gn) | (~xv_trv & (i_phn[3:2] == xv_gm)));
 `ifdef FPUOV_DOT
   assign ov_pass = ov_pass_q;
 `else
   assign ov_pass = (FIPR_SER != 0) & ov_pass_q;
 `endif                       // (with the dot-product unit the first write comes at the 12th clock: not measured, not used)
+`ifdef GB_XVA
+  // GB_XVA (timing): the count is not cleared by the issue (the late issue decision at the reset of five registers was the worst path of a rev4 build).
+  // xv_f, the issue a clock old, stands for the count 0 where it is read and sets the count to 1; the count is read only in the compare above.
+  always_ff @(posedge clk) begin
+    xv_f <= ~rst & i_fire & i_isx & i_vx[0];
+    if (rst) begin xv <= 1'b0; end
+    else if (i_fire & i_isx & i_vx[0]) begin xv <= 1'b1; xv_trv <= i_vx[1]; xv_gn <= i_fvn; xv_gm <= i_fvm; end
+    else if (x_fin) xv <= 1'b0;
+    if (rst) xv_age <= 5'd0;
+    else if (xv_f) xv_age <= 5'd1;
+    else if (xv_age != 5'd31) xv_age <= xv_age + 5'd1;
+  end
+ `ifdef VERILATOR
+  logic [4:0] xv_ref;
+  always_ff @(posedge clk) begin
+    if (rst) xv_ref <= 5'd0; else if (i_fire & i_isx & i_vx[0]) xv_ref <= 5'd0; else if (xv_ref != 5'd31) xv_ref <= xv_ref + 5'd1;
+    if (!rst && ((xv_f | (xv_age <= 5'(OVW))) != (xv_ref <= 5'(OVW)))) $error("sh4_fpu: GB_XVA's count is not the reference's");
+  end
+ `endif
+`else
   always_ff @(posedge clk) begin
     if (rst) begin xv <= 1'b0; xv_age <= 5'd0; end
     else if (i_fire & i_isx & i_vx[0]) begin xv <= 1'b1; xv_trv <= i_vx[1]; xv_gn <= i_fvn; xv_gm <= i_fvm; xv_age <= 5'd0; end
@@ -698,6 +722,7 @@ module sh4_fpu #(
       if (xv_age != 5'd31) xv_age <= xv_age + 5'd1;
     end
   end
+`endif
 `ifdef VERILATOR
   // the sequencer's writes (S_VEC) never share a clock with a load / quick write landing behind it
   always_ff @(posedge clk) if (!rst && (ldw_v | qw_v) && (vres_v & (v_trv ? wr_on : ~vex))) $error("sh4_fpu: a load / quick write landed in a clock of a FIPR / FTRV result");

@@ -224,9 +224,14 @@ vivado -mode batch -source scripts/rev2/vivado_direct_build.tcl -tclargs dist/vi
 ```
 
 For rev4 use `--target gamebub_rev4`. With `set_param general.maxThreads 8` a build takes 35 to 40 minutes. My
-rev2 build from these sources closed timing with +0.002 ns of setup slack and +0.014 ns of hold slack, and uses
-127.5 of the 135 block RAMs. I have not built rev4 again from the current sources; my last rev4 build, from older
-ones, closed with +0.010 ns and 127 block RAMs.
+builds from these sources:
+
+| | setup slack | hold slack | block RAMs |
+| --- | --- | --- | --- |
+| rev2 | +0.006 ns | +0.036 ns | 127.5 of 135 |
+| rev4 | +0.006 ns | +0.046 ns | 130.5 of 135 |
+
+rev4 uses three more block RAMs because the platform's menu overlay is larger on its screen.
 
 The margin is small, so a different Vivado version may need another try.
 

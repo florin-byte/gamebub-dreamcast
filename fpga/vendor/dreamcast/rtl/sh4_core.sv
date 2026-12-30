@@ -274,7 +274,18 @@ module sh4_core
   // GB_FDEC (GB-433): the FP unit's view of the entry being decoded (its serial-issue lookup, sr_q) takes the plain decode from this decoder too: the
   // opcode register beside the FP unit, not DQ's (dq_ir -> dp -> the lookup was a worst path of builds b53 and b54). The values are the same ones.
   uop_t dpf;
+ `ifdef GB_FDF
+  // GB_FDF (timing): the FP unit's plain decode has an opcode register and a decoder of its own (dq_ir_s also feeds the sequence decode, whose
+  // loads are in the core: dq_ir_s -> dpf -> sr_q / hvq_n / hzq_n were worst paths of a rev4 build). The same value.
+  (* dont_touch = "true", keep = "true" *) logic [15:0] dq_ir_f;
+  sh4_decode dec_s (.ir(dq_ir_s), .pc(d_pc), .big_endian(be_m), .up(),    .seq_step(dstep_s),  .us(dsu), .seq_last(dsl), .rel());
+  sh4_decode dec_f (.ir(dq_ir_f), .pc(d_pc), .big_endian(be_m), .up(dpf), .seq_step(dstep_s),  .us(),    .seq_last(),    .rel());
+  `ifdef VERILATOR
+  always_ff @(posedge clk) if (!rst_any && dq_v && dq_ir_f != d_ir) $error("sh4_core: GB_FDF's opcode is not DQ's");
+  `endif
+ `else
   sh4_decode dec_s (.ir(dq_ir_s), .pc(d_pc), .big_endian(be_m), .up(dpf), .seq_step(dstep_s),  .us(dsu), .seq_last(dsl), .rel());
+ `endif
 `else
   sh4_decode dec_s (.ir(dq_ir_s), .pc(d_pc), .big_endian(be_m), .up(),   .seq_step(dstep_s),  .us(dsu), .seq_last(dsl), .rel());
 `endif
@@ -351,7 +362,11 @@ module sh4_core
   assign d_ents = mk_ent(dsu, bk, fpscr_o[19]);
 `ifdef GB_FDEC
   ibe_t        d_entf;
+`ifdef GB_FDF
+  wire [15:0]  d_irf = dq_ir_f;
+`else
   wire [15:0]  d_irf = dq_ir_s;
+`endif
   assign d_entf = d_seq ? d_ents : mk_ent(dpf, bk, fpscr_o[19]);
  `ifdef VERILATOR
   always_ff @(posedge clk) if (!rst_any && dq_v && {d_entf.fc, d_entf.f_rn, d_entf.f_rm, d_entf.f_r0, d_entf.f_wn, d_entf.f_wu, d_entf.f_vx, d_entf.u.fn[0], d_entf.u.fm[0]}
@@ -1732,7 +1747,11 @@ module sh4_core
         dq_sqb  <= t_qnz ? ((q_h[qh][15:12] == 4'hF) && (q_h[qh][3:0] >= 4'h6) && (q_h[qh][3:0] <= 4'hC))
                          : ((hw[off_r[1:0]][15:12] == 4'hF) && (hw[off_r[1:0]][3:0] >= 4'h6) && (hw[off_r[1:0]][3:0] <= 4'hC));
         dq_lidx <= t_qnz ? seq_lastidx(q_h[qh]) : seq_lastidx(hw[off_r[1:0]]);
-        dq_ir <= ld_ir; dq_ir_s <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
+        dq_ir <= ld_ir; dq_ir_s <= ld_ir;
+`ifdef GB_FDF
+        dq_ir_f <= ld_ir;
+`endif
+        dq_pz <= ld_pz; dq_pc <= fpc;
       end
 `else
 `ifdef DQ_PRE
@@ -1742,7 +1761,11 @@ module sh4_core
         dq_lidx <= byp ? seq_lastidx(hw[off_r[1:0]]) : seq_lastidx(q_h[qh]);
       end
 `endif
-      if (dq_load_nx) begin dq_ir <= ld_ir; dq_ir_s <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc; end     // (the data registers: the late select only; they mean nothing while dq_v is 0)
+      if (dq_load_nx) begin dq_ir <= ld_ir; dq_ir_s <= ld_ir;
+`ifdef GB_FDF
+        dq_ir_f <= ld_ir;
+`endif
+        dq_pz <= ld_pz; dq_pc <= fpc; end     // (the data registers: the late select only; they mean nothing while dq_v is 0)
 `endif
 `endif
       if (x_start || (fe_redir && !dq_keep)) dq_v <= 1'b0;
@@ -1750,7 +1773,11 @@ module sh4_core
         dq_res <= rp_arm & (fpc == rp_ipc); dstep <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0; dstep_s <= (rp_arm & (fpc == rp_ipc)) ? rp_step : 3'd0;
         dq_v <= 1'b1;
 `ifndef FPC_SEL
-        dq_ir <= ld_ir; dq_ir_s <= ld_ir; dq_pz <= ld_pz; dq_pc <= fpc;
+        dq_ir <= ld_ir; dq_ir_s <= ld_ir;
+`ifdef GB_FDF
+        dq_ir_f <= ld_ir;
+`endif
+        dq_pz <= ld_pz; dq_pc <= fpc;
 `endif
       end else if (dec_take_nx) begin
         if (d_last) dq_v <= 1'b0; else begin dstep <= dstep + 3'd1; dstep_s <= dstep_s + 3'd1; end

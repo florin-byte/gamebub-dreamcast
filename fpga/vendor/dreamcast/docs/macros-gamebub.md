@@ -1,8 +1,8 @@
 # The Game Bub build's macros
 
 The core is configured with Verilog macros. The build takes the whole list from [`gb/macros.txt`](../gb/macros.txt):
-87 names. 33 of them are options tortugaveloz wrote into pocket-dreamcast and that this build switches on; the
-other 54 were added for the Game Bub and are explained here.
+91 names. 33 of them are options tortugaveloz wrote into pocket-dreamcast and that this build switches on; the
+other 58 were added for the Game Bub and are explained here.
 
 The author's options are explained in his own table, [`macros.md`](macros.md). That file is his, with five rows
 added by me (`DC_MHZ`, `FPU_AS` / `FPU_ML`, `WI_DIW`, `WI_ICSB` / `WI_ICH`, `FP_DNT`). Some of his newer options
@@ -97,6 +97,10 @@ simulation, several of them with an assertion that the new signal equals the old
 | `GB_AFR` | The asynchronous FIFOs hold the other side's pointer in binary in a register. |
 | `GB_RFH` | The head of the queue of deferred register writes is kept in registers, not read from its RAM. |
 | `GB_FDEC` | The FP unit takes its view of the instruction being decoded from the decoder that sits beside it. |
+| `GB_FDF` | That decode has an opcode register and a decoder of its own, used by nothing else. |
+| `GB_XVA` | The age of a vector operation in flight is not cleared by the late issue decision; the issue, a clock old, stands for age 0. |
+| `GB_DOTZ` | The dot-product unit's "fraction is zero" test of one operand is registered in four parts and joined a stage later. |
+| `GB_PFIC` | A flag of the operand cache's prefetch is cleared in every idle clock, not only by the choices made from the tag compare. |
 
 ## Diagnostics
 

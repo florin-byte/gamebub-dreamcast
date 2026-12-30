@@ -51,12 +51,24 @@ module sh4_fpu_dot
   // With the operands read in the issue clock, R1 holds only what is two LUT levels from them: e == 0, e == FF, f == 0 per operand (f[22] is
   // mx1[22]) and DN. The kinds, pz1 and the special-operand summary are rebuilt from these registers in R2 (the same function as kind()); the
   // summary is first read in R8, pz1 in R2's exponent compare.
+`ifdef GB_DOTZ
+  // GB_DOTZ (timing): y's fraction == 0 is registered as four partial compares and joined in R2 (the operand read -> the 23-bit compare ->
+  // yfz1 was a worst path of a rev4 build). The same value.
+  logic [3:0]  xez1, xeo1, xfz1, yez1, yeo1, yfz1; logic dn1; logic [3:0] yfp1 [4];
+  always_comb for (int i = 0; i < 4; i++) yfz1[i] = &yfp1[i];
+`else
   logic [3:0]  xez1, xeo1, xfz1, yez1, yeo1, yfz1; logic dn1;
+`endif
   always_ff @(posedge clk) begin
     dn1 <= in_dn;
     for (int i = 0; i < 4; i++) begin
       xez1[i] <= (x[i][30:23] == 8'h00); xeo1[i] <= (x[i][30:23] == 8'hFF); xfz1[i] <= (x[i][22:0] == 23'd0);
-      yez1[i] <= (y[i][30:23] == 8'h00); yeo1[i] <= (y[i][30:23] == 8'hFF); yfz1[i] <= (y[i][22:0] == 23'd0);
+      yez1[i] <= (y[i][30:23] == 8'h00); yeo1[i] <= (y[i][30:23] == 8'hFF);
+`ifdef GB_DOTZ
+      yfp1[i] <= {y[i][22:17] == 6'd0, y[i][16:11] == 6'd0, y[i][10:5] == 6'd0, y[i][4:0] == 5'd0};
+`else
+      yfz1[i] <= (y[i][22:0] == 23'd0);
+`endif
     end
   end
   function automatic logic [2:0] kind_f(input logic eo, input logic ez, input logic fz, input logic f22, input logic dn);
