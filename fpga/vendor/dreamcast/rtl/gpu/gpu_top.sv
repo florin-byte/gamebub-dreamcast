@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_top: the PowerVR2 as far as it is built, with the ports it will keep (docs/gpu.md 11). One 100 MHz clock.
 //
 //   Register port   Holly's PVR registers (0x005F8000-0x005F9FFF; reg_addr = the byte offset's bits 12:2): 32-bit

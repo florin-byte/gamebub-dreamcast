@@ -260,6 +260,17 @@ The console itself (the CPU, the graphics chip, the sound chip) is documented by
 [pocket-dreamcast/docs](https://github.com/tortugaveloz/pocket-dreamcast/tree/main/docs); `gamebub.md` says which
 of his pages to read for each part.
 
+## License
+
+The repository holds work under more than one license; [`THIRD-PARTY.md`](THIRD-PARTY.md) lists every part with its
+authors.
+
+- The Dreamcast core in `fpga/vendor/dreamcast` is tortugaveloz's pocket-dreamcast with my changes, under the
+  Apache License 2.0 (`LICENSE-APACHE-2.0`), with his `NOTICE` kept as it is. Every file of his that I changed says
+  so in its first line, and the files I added say that they are not his.
+- The Game Bub FPGA framework is Eli Lipsitz's, under CERN-OHL-S-2.0 (`LICENSE-CERN-OHL-S`), and the firmware is
+  his, under GPL-3.0 (`LICENSE-GPL-V3`).
+
 ## Thanks
 
 To tortugaveloz for the Dreamcast core and for publishing it, to Eli Lipsitz for the Game Bub and its framework, to

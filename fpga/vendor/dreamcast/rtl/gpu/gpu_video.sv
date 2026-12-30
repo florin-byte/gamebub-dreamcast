@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_video: the sync generator and the frame-buffer read-out together (docs/gpu.md 5g): what gpu_top instantiates, and
 // the unit of the block test (sim/gpu/tb_video.cpp) and of the stand-alone fit.
 module gpu_video #(

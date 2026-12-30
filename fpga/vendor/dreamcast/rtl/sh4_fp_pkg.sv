@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // Shared single-precision helpers for the FPU units.
 package sh4_fp_pkg;
   localparam logic [31:0] QNAN = 32'h7FBFFFFF;

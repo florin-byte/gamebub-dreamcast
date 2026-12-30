@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_hstore.sv : Holly's registers that keep what is written and read it back (and have no function here yet): the system
 // block's DMA and configuration registers the boot code programs (0x005F6800-0x005F6BFF outside dc_sb's, 0x005F6D00-0x005F6FFF,
 // 0x005F7800-0x005F7FFF: G2 and the DMA channels). 16 pages of 256 bytes in four byte-wide RAMs; the word is returned a clock

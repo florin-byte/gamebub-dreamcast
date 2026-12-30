@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // A dual-clock FIFO: Gray-coded pointers through two-flop synchronisers, the
 // data in a RAM (M10K) read show-ahead on the read clock: r_data is the head
 // whenever !r_empty, r_en pops it. A word is readable only once its write

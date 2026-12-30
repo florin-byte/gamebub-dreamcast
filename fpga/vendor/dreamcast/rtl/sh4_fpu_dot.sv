@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // Four-term inner product for FIPR (one pass) and FTRV (one row per pass): sum of x[i]*y[i], i = 0..3.
 // Like the SH-4's own unit this is an approximate-value computation: the four exact 48-bit products (not normalised)
 // are aligned to the largest product exponent in a 52-bit window (what falls below it is dropped), summed, normalised

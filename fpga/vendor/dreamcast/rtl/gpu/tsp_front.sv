@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // tsp_front: the TSP's front end (docs/gpu.md 5d): for every pixel the tile sequencer offers (tag, 1/w, place), the
 // polygon's parameters, perspective-correct interpolation, the mip level, the texel addressing (tsp_texel) and the texel
 // cache with its decoders (tsp_tcache); out: one pixel a clock with everything tsp_shade takes.

@@ -1,3 +1,4 @@
+<!-- Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): not the original page of pocket-dreamcast 53e71eb. -->
 # Macros
 
 The default build (no macro) is the Pocket core as released: 320 x 240 output over the RGB cable's 15 kHz modes, the sound block with its area cuts, the caches

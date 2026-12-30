@@ -1,3 +1,4 @@
+// Written for the Game Bub port by Florin (florin-byte/gamebub-dreamcast); not part of pocket-dreamcast. Apache-2.0, see LICENSE.
 // Unified W9825G6KH-6 SDRAM: 4 banks x 8192 rows x 512 columns x 16 bits.
 // 100 MHz, CL3, BL1. S > M > V at command granularity; video aging reserves
 // the shared DQ turnaround and a bounded write group. Registered commands precede

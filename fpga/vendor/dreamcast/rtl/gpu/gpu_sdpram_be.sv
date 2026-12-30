@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_sdpram_be: simple dual-port block RAM with a write enable for each lane (N lanes of B bits: the M10K's byte enables, 8 or 9 bits a byte), one clock.
 // Read as gpu_sdpram: the address is taken at the clock edge and the word comes out after it; a read of the word being written at the same edge returns the old one.
 module gpu_sdpram_be #(

@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // SH-4 instruction decoder: 16-bit opcode -> micro-op, plus micro-op sequences
 // for the few multi-access instructions (MAC, TAS, xxx.B, LDC.L/STC.L ...).
 // Purely combinational.

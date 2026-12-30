@@ -1,3 +1,4 @@
+// Written for the Game Bub port by Florin (florin-byte/gamebub-dreamcast); not part of pocket-dreamcast. Apache-2.0, see LICENSE.
 // Dedicated single-precision multiply. Separate operand and product registers
 // allow Vivado to absorb the multiplication pipeline into DSP48E1 registers.
 module sh4_fpu_mul

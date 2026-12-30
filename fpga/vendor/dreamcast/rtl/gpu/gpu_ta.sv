@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_ta: the tile accelerator (docs/gpu.md 5f). Takes the parameter stream written to the TA FIFO area (32-byte
 // parameters, 64-bit beats), assembles strips, sprites and modifier volumes into triangles, computes each triangle's
 // record (ISP part 32 bytes, TSP part 96 bytes; the private formats of docs/gpu.md 5d) and writes it to video memory at

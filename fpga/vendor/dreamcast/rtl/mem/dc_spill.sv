@@ -1,3 +1,4 @@
+// Written for the Game Bub port by Florin (florin-byte/gamebub-dreamcast); not part of pocket-dreamcast. Apache-2.0, see LICENSE.
 // dc_spill (GB-419): the tile accelerator's overflow pool on a board whose video memory is the console's 8 MiB and nothing more.
 // TA_SPILL writes the records that do not fit the game's pool to video-memory addresses with bit 23 set (0x800000 +). The SDRAM's video
 // lane has 23 address bits: those records landed on the game's own video memory (0x000000 + and 0x400000 +). This module sits between

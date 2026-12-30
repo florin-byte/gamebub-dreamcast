@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // tsp_tcache (gpu-new, slice T1: NL texels a clock): the TSP's texel cache (docs/gpu.md 5c). Between the texel addressing (tsp_texel) and the shading
 // (tsp_shade): a bilinear quad's four texel addresses in (a quad a clock at most), the four texels as ARGB8888 out, in order, with an opaque payload carried
 // alongside. The lookup pipeline works on NL texels a clock (NL = 4: the v0.2 design, a quad an issue slot; NL = 2: two slots; NL = 1: four, the quad's texels gathered at

@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_discfeed.sv : the disc's supply on the Pocket (docs/remaining.md 4). dc_g1 asks for sectors with disc_req (disc_fad, disc_cnt); this
 // reads them from the disc's files, data slots the core does not load (`deferload`), with the bridge's target command "data slot read"
 // (core_bridge_cmd: the request is a rising edge, `ack` starts the command, `done` is high from its end until the next command is

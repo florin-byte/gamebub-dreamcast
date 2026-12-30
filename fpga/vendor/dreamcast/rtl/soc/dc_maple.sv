@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_maple.sv : Holly's Maple bus host (registers 0x005F6C00-0x005F6CFF and the DMA that walks the command list) with
 // two units on port A: a standard controller (the main unit, docs/periph.md 1) and a memory card (VMU) in the controller's
 // first slot (sub-unit 1, docs/periph.md 1.2). Sources: Marcus Comstedt's Maple page (<http://mc.pp.se/dc/maplebus.html>:

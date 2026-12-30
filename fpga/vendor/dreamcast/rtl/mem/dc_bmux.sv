@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_bmux.sv : N masters (the CPU's reads of the boot ROM, the DMA engines, the loader) onto client B of dc_sdram. Each
 // master has a read channel and a write channel in sh4_top's protocol and says which space it addresses (m_*_main: the
 // main RAM, else the aux space). The lowest index goes first.

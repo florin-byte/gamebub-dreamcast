@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_olw: the object-list walker (docs/gpu.md 5e). STARTRENDER -> the background plane's colour and blend factors, then
 // for every entry of the region array, the ISP commands of the tile: TILE, the opaque pass (PASS, a TRI per triangle of
 // the opaque list, then, when that list is not empty, one per entry of the opaque modifier-volume list, marked as a

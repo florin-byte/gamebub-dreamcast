@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // aica_top.sv : the Dreamcast's sound block. The ARM7 sound CPU, the registers with the timers and the interrupts, the
 // 64 channels, the effects DSP and the output mixer, with what joins them:
 //   * one bus for the two CPUs. The sound CPU (its memory port) and the main CPU (a 32-bit port, for the G2 bus's

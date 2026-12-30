@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_spg: the sync pulse generator (docs/gpu.md 5g). One 100 MHz clock; the pixel clock is an enable.
 //
 //   Pixel enable    27 MHz = 27/100 of the clock: an accumulator adds 27 every clock and gives an enable when it

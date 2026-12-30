@@ -1,3 +1,4 @@
+// Written for the Game Bub port by Florin (florin-byte/gamebub-dreamcast); not part of pocket-dreamcast. Apache-2.0, see LICENSE.
 // sh4_fpu_dbl: FPSCR.PR = 1 arithmetic in true double precision (macro GB_FPD of sh4_fpu.sv).
 // FADD FSUB FMUL FDIV on doubles, FLOAT FPUL,DRn and FTRC DRm,FPUL: IEEE results, rounded to nearest even or toward
 // zero (in_rm). One bit per clock (the alignment, the multiply, the divide and the normalising shift are serial): an

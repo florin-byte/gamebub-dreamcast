@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_resamp.sv : the sound block's 44,111 Hz samples (100 MHz / 2267) to the Pocket's 48 kHz, by linear interpolation between the
 // last two input samples (the signal delayed by one input period: the output at a time t after the newest input sample s1 arrived
 // is s0 + (s1 - s0) * t / 2267 clocks). The output ticks are exactly 48 kHz (an accumulator: += 48000, tick at 100,000,000). One

@@ -7,8 +7,10 @@ Not run on a rev4 console yet. With the stock firmware (1.1.0 or newer):
    dreamcast-gamebub_rev4.bit, and put in it two files of your own, with exactly these names:
      dc_boot.bin    the Dreamcast BIOS, 2 MB
      dc_flash.bin   the Dreamcast flash memory, 128 KB
-   (With Retro Bub firmware, use the files of metadata/rev4-retrobub instead: games are then .chd or .cue files
-   as they are, and steps 2 and 3 become "pick the .chd".)
+   (With Retro Bub firmware, use the files of the folder  retrobub-firmware/cores/Retro-Bub.Dreamcast  of this
+   zip instead: games are then .chd or .cue files as they are, and steps 2 and 3 become "pick the .chd". The
+   firmware has to be built from its current sources, https://github.com/florin-byte/retrobub-firmware : the
+   released v0.7.0 does not read GD-ROM images yet.)
 
 2. Convert each game on a computer (Python 3 needed). From a CHD:
      chdman extractcd -i "Game.chd" -o "Game.gdi"

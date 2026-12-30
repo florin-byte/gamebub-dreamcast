@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_pocket.sv : the console as it meets the Analogue Pocket's chips: dc_sys, the video memory on the PSRAMs (dc_vmem), the
 // SDRAM's pins and clock. The clocks come from the PLL of the APF stage (not in this repository yet): clk 100 MHz,
 // clkp = clk / 2 with the edges together (the PSRAMs), clk_dram = clk with the SDRAM's phase (docs/mem.md 5).

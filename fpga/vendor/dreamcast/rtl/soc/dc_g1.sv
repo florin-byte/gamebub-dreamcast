@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_g1.sv : the G1 bus's drive: the ATA-style register block of the GD-ROM unit (0x005F7018, 0x005F7080-0x005F709C), the
 // GD-DMA registers (0x005F7404-0x005F7418), the unit's packet protocol and its data, from a disc the system supplies.
 // Sources (docs/periph.md 3): the register addresses, status bits, device select, DMA sequence and interrupts from

@@ -1,3 +1,4 @@
+// Written for the Game Bub port by Florin (florin-byte/gamebub-dreamcast); not part of pocket-dreamcast. Apache-2.0, see LICENSE.
 // Dedicated single-precision add/subtract. The 53-bit alignment field and
 // special summary have the same meaning as in sh4_fpu_fma (no chained sum).
 module sh4_fpu_as

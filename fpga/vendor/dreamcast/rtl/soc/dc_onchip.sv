@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_onchip.sv : the SH-4's on-chip peripherals that sh4_top does not have, at the bus (docs/periph.md 2). sh4_mem sends the
 // accesses to 0xFF800000-0xFFFFFFFF out as uncached bus accesses to physical 0x1F800000-0x1FFFFFFF; this block answers
 // them. Sources: Renesas SH7750 Group Hardware Manual (public): TMU (section 13), INTC (section 5), SCIF (section 14), and

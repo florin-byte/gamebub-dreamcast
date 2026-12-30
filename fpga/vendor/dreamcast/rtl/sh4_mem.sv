@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // Memory-side blocks of the SH-4 core: a simple dual-port RAM, the operand cache and the instruction cache.
 // See docs/cpu.md ("caches") for the protocol, the write-through / no-write-allocate semantics and what is not implemented.
 

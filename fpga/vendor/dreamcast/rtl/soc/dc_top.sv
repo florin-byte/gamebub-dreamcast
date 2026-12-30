@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_top: the SH-4 (sh4_top), the PowerVR2 as far as it is built (gpu_top) and the sound block (aica_top) on one 100 MHz
 // clock, with the glue between them (docs/soc.md). Everything the glue does not decode is left to the external ports.
 //

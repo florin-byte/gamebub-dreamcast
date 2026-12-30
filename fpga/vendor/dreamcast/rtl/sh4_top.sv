@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // SH-4 core with its operand and instruction caches and the shared read / separate write bus. This is the unit the
 // peripherals attach to (docs/cpu.md, "system interface").
 `ifdef GB_DIAG

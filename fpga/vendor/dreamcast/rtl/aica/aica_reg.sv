@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // aica_reg.sv : the AICA's registers as the two CPUs see them, its timers, its interrupts, its clocks and the
 // real-time clock (docs/aica.md section 4).
 //

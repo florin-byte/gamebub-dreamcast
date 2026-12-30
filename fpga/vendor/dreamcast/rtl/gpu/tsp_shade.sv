@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // tsp_shade: the back end of the TSP (docs/gpu.md 4.5): bilinear filter of four texels, the texture/shading instruction,
 // the offset colour, fog, the alpha test, blending into the tile colour buffer (32 x 32 ARGB8888, two buffers), and the
 // write-back's packing of a finished buffer into the frame buffer's pixel format.

@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // The Pocket's two PSRAMs (cram0, cram1: AS1C8M16PL-70, each two 64 Mbit
 // CellularRAM dies, address / data multiplexed) as one 32-bit memory of 8 M
 // words, 32 MiB: a word's upper half on cram0, its lower half on cram1, both

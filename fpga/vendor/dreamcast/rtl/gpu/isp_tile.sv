@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // isp_tile: the ISP of the PowerVR2 for one 32 x 32 tile -- per-tile triangle setup, a rasteriser of L pixels a clock,
 // the depth test and the tag buffers handed to the TSP. docs/gpu.md, section 5.
 //

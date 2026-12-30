@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // aica_cdmix.sv : the CD's two inputs of the output mixer, for the build without the effects DSP (aica_top FX = 0, docs/cdda.md).
 // aica_mix gives each of the CD's channels (the words 0x2040 and 0x2044 of the register map: EFSDL in bits 11-8, EFPAN in bits 4-0) a level and a pan that work as a
 // channel's direct level and pan: level 15 leaves the value whole, each step under it halves it, level 0 gives nothing; a pan of 0x01-0x0f halves the left side once

@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_dma.sv : the two DMA engines the games use to feed Holly, from public sources (docs/periph.md 4):
 //   PVR DMA  the SH-4's DMAC channel 2 (external request, memory to device, 32-byte units, burst) with Holly's three registers
 //            0x005F6800 destination (a system-bus address: the TA FIFO 0x10000000, YUV 0x10800000, the texture memory 0x11000000 /

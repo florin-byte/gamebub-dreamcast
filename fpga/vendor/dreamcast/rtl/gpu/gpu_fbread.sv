@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_fbread (gpu-new, slice V1): the frame-buffer read-out (docs/gpu.md 5g), cycle for cycle the v0.2 module's outputs (sim/gpun: tb_vcmp) with less state:
 //   - the FIFO's RAM is written in the clock of the push (no 68-bit staging register), `avail` is cnt less the two pushes still on their way (no counter of its own),
 //   - the line's last beat is found by a count of the beats left (no 21-bit end address, no 20-bit equality / subtraction), the line step is computed where it is used (no register),

@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // gpu_tdpram: true dual-port block RAM (two ports, each reads or writes), one clock. Each port's read data comes out the
 // clock after its address (registered address, as gpu_sdpram). A read of the word being written on the other port at
 // the same edge is undefined (the users never do it).

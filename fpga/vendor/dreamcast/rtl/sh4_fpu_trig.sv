@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // sh4_fpu_trig.sv : the sequencer of FSCA FPUL,DRn (docs/fpu.md). The angle (FPUL[15:0], units of 2 pi / 65536) splits into a quadrant
 // (bits 15:14), a table index (13:6) and a step h (5:0); the table (sh4_fpu_trigrom) gives sin a, cos a, sin a / 6 and -cos a / 6, and six
 // multiply-adds on the FMA unit (two chains of three, interleaved: one issue a clock, the results come back in the order issued)

@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_loader.sv : the APF bridge's writes (32-bit words at clk_74a, the data slots' contents) into dc_sys's loader port
 // (64-bit beats at the system clock). A dual-clock FIFO (afifo.sv, from MIRLO64) crosses the clocks; every word goes out
 // as a beat of its own with the byte enables of its half (the SDRAM's byte masks do the rest). A word's place:

@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_maple_ctl.sv : the Maple host with the controller alone (the version before the memory card: docs/periph.md 1), used when the build has VMU_OFF
 // (rtl/soc/dc_maple.sv is the host with the card). Same ports, m_*_aux tied to 0.
 // dc_maple.sv : Holly's Maple bus host (registers 0x005F6C00-0x005F6CFF and the DMA that walks the command list) with

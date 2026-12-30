@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // aica_chan.sv : the AICA's 64 channels on one time-shared data path (docs/aica.md section 3).
 //   Each sample (tick) the engine steps through the channels: address generator with pitch LFO, PCM / ADPCM fetch from
 //   sound memory, linear interpolation, low-pass filter, both envelopes, level and sends. One multiplier, one shifter,

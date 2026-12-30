@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_sys.sv : the console around dc_top: the SDRAM controller (main RAM, sound RAM, the boot ROM and flash images, the
 // disc buffer) and the routing of the CPU's "ext" accesses (docs/mem.md, docs/soc.md).
 //

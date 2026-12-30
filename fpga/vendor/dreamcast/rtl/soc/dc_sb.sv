@@ -1,3 +1,4 @@
+// Modified for the Game Bub by Florin (florin-byte/gamebub-dreamcast): this file is not the original of pocket-dreamcast 53e71eb. The changes are described in docs/macros-gamebub.md and docs/fixes.md.
 // dc_sb: the part of Holly's system block that the combined design needs (docs/soc.md 2.3): the interrupt status and
 // mask registers that drive the SH-4's IRL inputs at levels 6, 4 and 2, and the two texture-path mode registers.
 //
