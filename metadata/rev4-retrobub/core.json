@@ -6,7 +6,7 @@
     "author": "tortugaveloz, Florin",
     "version": "0.1.0",
     "description": "The pocket-dreamcast core at 150 MHz: GD-ROM games from chd/cue. Needs Retro Bub firmware with GD-ROM discs",
-    "release_date": "2026-12-25"
+    "release_date": "2026-12-30"
   },
   "rtc": {
     "address": "0x10"
